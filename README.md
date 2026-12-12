@@ -15,38 +15,55 @@ Every signal and exit is recorded to `data/signals.csv`. **Not investment advice
 SMILE (Black-76 and Bachelier both agree, leave-one-out smile) · STALE (option did not follow a spot move) ·
 PARITY (confirmer only). Realised-vol regime check suppresses SMILE signals when ATM IV / RV is extreme.
 
-## Setup
-1. **Telegram:** talk to @BotFather -> `/newbot` -> copy the token. Send any message to your bot, then open
-   `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `chat.id`.
-2. **Upstox token:** the normal access token expires daily at 3:30 AM IST and needs a manual login, which breaks
-   automation. Generate an **Analytics Token** (read-only, 1-year validity) from your app page at
-   account.upstox.com/developer/apps. Confirm it can read the option chain by running once with `DRY_RUN=1`.
-3. **GitHub:** push this repo, then Settings -> Secrets and variables -> Actions -> add
-   `UPSTOX_ACCESS_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
-4. Actions tab -> **scanner** -> *Run workflow* with `dry_run` = true to test, then false. After that the
-   schedule starts it automatically on weekdays.
+## Setup (one time)
+1. **Telegram:** @BotFather -> `/newbot` -> copy the token. Send any message to your bot, open
+   `https://api.telegram.org/bot<TOKEN>/getUpdates`, copy `chat.id`.
+2. **Upstox token:** the normal access token expires daily (3:30 AM IST) and needs a manual login, which breaks
+   automation. Use an **Analytics Token** (read-only, 1-year validity) from account.upstox.com/developer/apps.
+   Confirm it can read option chains: run once manually with `dry_run` = true.
+3. **GitHub secrets:** Settings -> Secrets and variables -> Actions: `UPSTOX_ACCESS_TOKEN`,
+   `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
+4. Done. From the next Mon-Sat at 09:15 IST it starts by itself and alerts you live. No dry run on schedule.
+   (Optional: Actions -> scanner -> *Run workflow* to start it immediately.)
+
+## How the day runs (Mon-Sat, 09:15-15:15 IST)
+```
+09:15 shift 1 (110 min) -> hands over -> shift 2 -> shift 3 -> shift 4 -> 15:15 stop + day summary
+```
+* Each shift saves its state (open signals, cooldowns, last snapshots) to the Actions cache; the next shift restores it,
+  so open trades keep being followed across the handover. You only get the "started" message once a day.
+* Each shift starts the next one itself (`gh workflow run`) so there is no wait for cron. Backup crons at 11:45 and
+  13:45 IST restart the chain if a shift ever crashed.
+* GitHub's hard limit is 6 h per job; shifts of ~110 min stay far below it.
+* If prices do not move for 10 minutes (holiday, or a Saturday with no session) alerts are paused and you get one
+  message saying so. NSE equity derivatives normally do not trade on Saturdays, so expect silence then.
+
+## Records for your own analysis
+* Every alert is a `BUY` row and every close an `EXIT` row in `data/signals_YYYY-MM-DD.csv`.
+* After each shift the files are appended to a branch called **`records`** in your repo:
+  ```
+  git fetch origin records && git checkout origin/records -- data
+  python -m gap_scanner.report data      # win rate / avg P/L by signal type, exit reason, symbol
+  ```
+  Load the CSVs in pandas/Excel for anything else. Each run also uploads a 30-day backup artifact.
+* P/L is at the bid on exit, before brokerage, STT, charges and slippage.
+* At 15:15 you get a Telegram day summary.
 
 ## Workflows
 | file | when | what |
 |---|---|---|
-| `tests.yml` | every push / PR | runs the pytest suite (pricing maths, every signal type, exits, recording) |
-| `scanner.yml` | 09:10 and 14:35 IST, Mon-Fri, or manual | runs the scanner, uploads `data/` as an artifact, Telegram message if the run crashes |
+| `tests.yml` | every push / PR | pytest: pricing maths, each signal type, exits, recording, session window, shift handover |
+| `scanner.yml` | 09:15 IST Mon-Sat (+ backups), chained shifts | live scanner, state handover, records, crash alert |
 
-## Records
-`data/signals.csv` has one `BUY` row per alert and one `EXIT` row per close. Download it from the run's
-Artifacts, then `python -m gap_scanner.report data/signals.csv` shows win rate and average P/L per signal type.
-P/L is at the bid, before brokerage, STT and slippage.
-
-## Limits of GitHub Actions (read this)
-* Scheduled runs can start several minutes late, and GitHub may skip them under load.
-* One job can run at most 6 hours, so the day is split into two shifts. Open signals are not carried across the
-  handover.
-* ~6 h/day x 22 days is ~7,900 minutes/month. Free private repos get 2,000, so this fits free only in a
-  **public** repo (your code and workflow logs will be public; secrets are not). Otherwise use a small VPS:
-  `docker compose up -d` (set `DAEMON=1`, already in the Dockerfile) and it starts itself every weekday.
-* Scheduled workflows in a public repo are paused after 60 days without repo activity.
-* Exchange holidays are not detected; the scanner just finds no data and stops at 15:30.
-* Polling every 10-30 s will miss gaps that last a few seconds. Treat it as a screener, not a trader.
+## Limits (read this)
+* **Minutes:** ~6 h x 26 days = ~9,400 min/month. Public repos get free Actions minutes; private free plans get
+  2,000. Public also means your `records` branch and logs are public (secrets are not). Otherwise use a VPS:
+  `docker compose up -d` (DAEMON mode, starts itself every session).
+* Scheduled runs can start late; GitHub pauses schedules in repos with no activity for 60 days.
+* Exchange holidays are not looked up; the frozen-price guard simply keeps alerts off.
+* 10-30 s polling misses gaps that close in a few seconds. Treat it as a screener.
+* The first and last minutes of the session are noisy; the research code originally skipped 5 min at each end.
+  Change `SESSION_START` / `SESSION_END` in `scanner.yml` if you want that back.
 
 ## Run locally
 ```
