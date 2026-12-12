@@ -1,26 +1,32 @@
 name: scanner
+
+# Live run, Mon-Sat, 09:15-15:15 IST. No dry run on schedule.
+# The day is run as chained ~110-minute shifts (GitHub's hard limit per job is 6 h):
+#   each shift hands over to the next one by itself and passes along open signals.
 on:
   schedule:
-    - cron: "40 3 * * 1-5"    # 09:10 IST, morning shift
-    - cron: "5 9 * * 1-5"     # 14:35 IST, afternoon shift (queues behind the morning shift)
+    - cron: "45 3 * * 1-6"    # 09:15 IST  start of day
+    - cron: "15 6 * * 1-6"    # 11:45 IST  backup, only matters if the chain broke
+    - cron: "15 8 * * 1-6"    # 13:45 IST  backup
   workflow_dispatch:
     inputs:
       dry_run:
         description: "Print alerts in the log instead of sending to Telegram"
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: scanner
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write     # push records to the `records` branch
+  actions: write      # start the next shift
 
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 350            # GitHub hard limit is 360
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,25 +34,57 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements.txt
+
+      - name: Restore state from previous shift
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: scanner-state-none
+          restore-keys: scanner-state-
+
       - name: Run scanner
+        id: scan
         env:
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '1' || '0' }}
-          MAX_RUNTIME_MIN: "335"    # stop cleanly before the job limit
+          MAX_RUNTIME_MIN: "110"
+          SESSION_START: "09:15"
+          SESSION_END: "15:15"
+          MARKET_DAYS: "0,1,2,3,4,5"
         run: python -u -m gap_scanner.scanner
-      - name: Summary of recorded signals
+
+      - name: Save state for next shift
         if: always()
-        run: python -m gap_scanner.report || true
-      - name: Upload records
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: scanner-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Append records to `records` branch
         if: always()
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/push_records.sh
+
+      - name: Records summary
+        if: always()
+        continue-on-error: true
+        run: python -m gap_scanner.report data
+
+      - name: Upload records (backup copy)
+        if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: records-${{ github.run_id }}
           path: data/
           if-no-files-found: ignore
           retention-days: 30
+
       - name: Tell me if the run crashed
         if: failure()
         env:
@@ -54,4 +92,10 @@ jobs:
           CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           curl -s "https://api.telegram.org/bot${TG}/sendMessage" \
-            -d chat_id="${CHAT}" -d text="Scanner workflow FAILED: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+            -d chat_id="${CHAT}" -d text="Scanner shift FAILED: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+      - name: Start next shift
+        if: success() && steps.scan.outputs.continue == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run scanner.yml --ref "${GITHUB_REF_NAME}" -f dry_run="${{ inputs.dry_run || 'false' }}"
