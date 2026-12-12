@@ -53,6 +53,7 @@ jobs:
           SESSION_START: "09:15"
           SESSION_END: "15:15"
           MARKET_DAYS: "0,1,2,3,4,5"
+          OPS_MESSAGES: "1"          # 0 = only BUY and SL alerts (no start / day-summary notices)
         run: python -u -m gap_scanner.scanner
 
       - name: Save state for next shift
