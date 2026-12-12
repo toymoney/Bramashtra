@@ -1,15 +1,35 @@
 # option-gap-alert
 
 Scans NSE/BSE index and stock option chains through the Upstox API, looks for ATM±2 options whose ask is
->= 7% below model fair value, and sends Telegram alerts:
+>= 7% below model fair value, and sends **only BUY alerts** to Telegram:
 
 ```
 BUY NIFTY 24050 CE at 149.55
-Target 175.55 , SL 136.50
-Signal PARITY+SMILE | Fair 175.59 | Gap 17.4% | ...
+Target 175.55 , SL next alert
 ```
-Follow-ups use the same format (`UPDATE ...`, `EXIT TARGET HIT / SL HIT / TIME SL / GAP CLOSED ...`).
-Every signal and exit is recorded to `data/signals.csv`. **Not investment advice. Paper-trade first.**
+The stop-loss is not printed. You get an exit alert when it is hit:
+
+```
+SL ALERT: EXIT NIFTY 24050 CE at 140.20
+Reason: price/time stop            (or: formula / IV / opposite leg ...)
+
+TARGET HIT: EXIT NIFTY 24050 CE at 175.60
+```
+**Not investment advice. Paper-trade first.**
+
+## Exit rules (checked on every poll, first one hit wins)
+| exit | alert | rule |
+|---|---|---|
+| target | TARGET HIT | bid >= target (fair value), or the ask has caught up with re-priced fair (gap closed) |
+| price/time SL | SL ALERT | bid <= entry - 0.5 x expected gain, and that stop rises to entry over 120 s; hard time stop at 120 s |
+| formula SL | SL ALERT | re-priced fair value (live smile) falls below your entry price: the edge is gone |
+| IV SL | SL ALERT | the option's bid IV falls 10% (relative) below its entry IV |
+| opposite leg | SL ALERT | the other leg at the same strike (BUY 24050 CE -> watch 24050 PE) reaches its fair value, or hits its own SL |
+
+**Opposite leg:** for every BUY the opposite leg is recorded (never alerted) as a shadow short: entry = its bid,
+fair value, SL. It is "armed" only if it was >2% above its fair at signal time (example: PE at 156, fair 135). When it
+falls to fair (the gap closed through the PE, not through your CE) or rises to its SL, your BUY gets an exit alert.
+Both legs are written to the CSV so you can compare them afterwards.
 
 ## Signals (see `gap_scanner/scanner.py` header)
 SMILE (Black-76 and Bachelier both agree, leave-one-out smile) · STALE (option did not follow a spot move) ·
@@ -39,7 +59,8 @@ PARITY (confirmer only). Realised-vol regime check suppresses SMILE signals when
   message saying so. NSE equity derivatives normally do not trade on Saturdays, so expect silence then.
 
 ## Records for your own analysis
-* Every alert is a `BUY` row and every close an `EXIT` row in `data/signals_YYYY-MM-DD.csv`.
+* Rows in `data/signals_YYYY-MM-DD.csv`: `BUY` / `EXIT` for your trade, `SHADOW_OPEN` / `SHADOW_EXIT` for the opposite leg
+  (its P/L is as a short: sold at bid, bought back at ask). `pair` links the two.
 * After each shift the files are appended to a branch called **`records`** in your repo:
   ```
   git fetch origin records && git checkout origin/records -- data
@@ -47,7 +68,7 @@ PARITY (confirmer only). Realised-vol regime check suppresses SMILE signals when
   ```
   Load the CSVs in pandas/Excel for anything else. Each run also uploads a 30-day backup artifact.
 * P/L is at the bid on exit, before brokerage, STT, charges and slippage.
-* At 15:15 you get a Telegram day summary.
+* At 15:15 you get a Telegram day summary. Set `OPS_MESSAGES=0` in `scanner.yml` if you want BUY and SL alerts only.
 
 ## Workflows
 | file | when | what |
