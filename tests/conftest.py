@@ -6,7 +6,7 @@ from gap_scanner import scanner as g
 T = 7 / 365
 R = g.RISK_FREE
 
-def make_chain(S=24000, perturb=None, mult=1.0, frozen_spot=None):
+def make_chain(S=24000, perturb=None, mult=1.0, frozen_spot=None, perturbs=None):
     """Synthetic Nifty chain with a skewed smile. frozen_spot = quotes still priced at an old spot."""
     def fwd(x): return x * math.exp(R * T)
     def iv_at(K, F): k = math.log(K / F); return 0.14 - 0.25 * k + 1.5 * k * k
@@ -17,6 +17,8 @@ def make_chain(S=24000, perturb=None, mult=1.0, frozen_spot=None):
             p = g.black76(F, K, T, R, iv_at(K, F), cp)
             if perturb == (K, cp):
                 p *= mult
+            if perturbs and (K, cp) in perturbs:
+                p *= perturbs[(K, cp)]
             return {"instrument_key": f"X|{K}{cp}",
                     "market_data": {"ltp": p, "oi": 50000, "volume": 100,
                                     "bid_price": round(p * 0.998 / 0.05) * 0.05,
