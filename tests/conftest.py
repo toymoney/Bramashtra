@@ -1,1 +1,48 @@
+import math, os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+import pytest
+from gap_scanner import scanner as g
 
+T = 7 / 365
+R = g.RISK_FREE
+
+def make_chain(S=24000, perturb=None, mult=1.0, frozen_spot=None):
+    """Synthetic Nifty chain with a skewed smile. frozen_spot = quotes still priced at an old spot."""
+    def fwd(x): return x * math.exp(R * T)
+    def iv_at(K, F): k = math.log(K / F); return 0.14 - 0.25 * k + 1.5 * k * k
+    F = fwd(frozen_spot or S)
+    rows = []
+    for K in range(23500, 24501, 50):
+        def side(cp):
+            p = g.black76(F, K, T, R, iv_at(K, F), cp)
+            if perturb == (K, cp):
+                p *= mult
+            return {"instrument_key": f"X|{K}{cp}",
+                    "market_data": {"ltp": p, "oi": 50000, "volume": 100,
+                                    "bid_price": round(p * 0.998 / 0.05) * 0.05,
+                                    "ask_price": round(p * 1.002 / 0.05 + 0.5) * 0.05}}
+        rows.append({"strike_price": K, "underlying_spot_price": S,
+                     "call_options": side("CE"), "put_options": side("PE")})
+    return rows
+
+class Harness:
+    def __init__(self, mp, tmp):
+        self.msgs, self.rows, self.rv = [], None, 0.14
+        mp.setattr(g, "telegram", lambda t: self.msgs.append(t))
+        mp.setattr(g, "nearest_expiry", lambda k: "2026-12-19")
+        mp.setattr(g, "years_to_expiry", lambda e: T)
+        mp.setattr(g, "realised_vol", lambda k: self.rv)
+        mp.setattr(g, "api_get", lambda p, q: self.rows)
+        mp.setattr(g, "DATA_DIR", str(tmp))
+        for d in (g.open_signals, g.snaps, g.cooldown_until, g.stats):
+            d.clear()
+        g.stats.update({"BUY": 0, "EXIT": 0})
+    def scan(self, rows):
+        self.rows = rows
+        g.scan("NIFTY", "NSE_INDEX|Nifty 50")
+    @property
+    def last(self): return self.msgs[-1] if self.msgs else ""
+
+@pytest.fixture
+def h(monkeypatch, tmp_path):
+    return Harness(monkeypatch, tmp_path)
