@@ -83,6 +83,11 @@ FALLBACK_UNIVERSE = {
 DRY_RUN = os.environ.get("DRY_RUN", "0") == "1"      # print alerts instead of sending
 DATA_DIR = os.environ.get("DATA_DIR", "data")        # where signals.csv is recorded
 MAX_RUNTIME_MIN = float(os.environ.get("MAX_RUNTIME_MIN", "0"))  # 0 = until market close
+STATE_FILE = os.environ.get("STATE_FILE", "state/state.json")   # carried between shifts
+SESSION_START = os.environ.get("SESSION_START", "09:15")
+SESSION_END = os.environ.get("SESSION_END", "15:15")
+MARKET_DAYS = {int(x) for x in os.environ.get("MARKET_DAYS", "0,1,2,3,4,5").split(",")}  # Mon=0 .. Sat=5
+FROZEN_SEC = 600          # no spot change anywhere for 10 min -> market treated as closed
 DAEMON = os.environ.get("DAEMON", "0") == "1"        # keep running day after day (VPS/Docker)
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -101,7 +106,7 @@ def record(event, **kw):
     stats[event] = stats.get(event, 0) + 1
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
-        path = os.path.join(DATA_DIR, "signals.csv")
+        path = os.path.join(DATA_DIR, f"signals_{now_ist().date().isoformat()}.csv")
         new = not os.path.exists(path)
         row = {"ts": now_ist().isoformat(timespec="seconds"), "event": event, **kw}
         with open(path, "a", newline="") as f:
@@ -136,9 +141,17 @@ def telegram(text):
 def now_ist(): return dt.datetime.now(IST)
 def tick_down(x): return math.floor(x / TICK + 1e-9) * TICK
 
+def _hm(txt):
+    h, m = txt.split(":")
+    return dt.time(int(h), int(m))
+
 def market_open():
     t = now_ist()
-    return t.weekday() < 5 and dt.time(9, 20) <= t.time() <= dt.time(15, 25)
+    return t.weekday() in MARKET_DAYS and _hm(SESSION_START) <= t.time() <= _hm(SESSION_END)
+
+def session_over():
+    t = now_ist()
+    return t.weekday() not in MARKET_DAYS or t.time() > _hm(SESSION_END)
 
 def years_to_expiry(expiry):
     exp = dt.datetime.fromisoformat(expiry[:10]).replace(hour=15, minute=30, tzinfo=IST)
@@ -291,6 +304,11 @@ def smile_normal(tabn, i, K, F):
 
 # ---------------- state ----------------
 open_signals, cooldown_until, liq_hot, next_due, snaps = {}, {}, {}, {}, {}
+live_state = {"seen": False, "last_change": 0.0}   # has any spot price actually moved this shift?
+
+def market_live():
+    """False on holidays / Saturdays / before first tick: quotes are frozen, so no signals."""
+    return live_state["seen"] and time.time() - live_state["last_change"] <= FROZEN_SEC
 
 def fmt(label, verb, px, target, sl, extra=""):
     return f"{verb} {label} at {px:.2f}\nTarget {target:.2f} , SL {sl:.2f}" + (f"\n{extra}" if extra else "")
@@ -443,8 +461,10 @@ def scan(name, ukey):
     prev = snaps.get(name)
     if prev and prev.get("expiry") != expiry:
         prev = None
+    if prev and S != prev["S"]:
+        live_state["seen"], live_state["last_change"] = True, time.time()
     best = None
-    if len(open_signals) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
+    if market_live() and len(open_signals) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
         best = find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes)
 
     # snapshot for the next scan (market IV of ATM+/-NEAR options, spot, basis, volume)
@@ -492,9 +512,44 @@ def interval_for(name):
         return INTERVAL_INDEX
     return INTERVAL_HOT if liq_hot.get(name, True) else INTERVAL_COLD
 
-def session_over():
-    t = now_ist()
-    return t.weekday() >= 5 or t.time() > dt.time(15, 30)
+def save_state():
+    try:
+        os.makedirs(os.path.dirname(STATE_FILE) or ".", exist_ok=True)
+        with open(STATE_FILE, "w") as f:
+            json.dump({"saved": time.time(), "date": now_ist().date().isoformat(),
+                       "open": open_signals, "cooldown": cooldown_until, "snaps": snaps,
+                       "rv": _rv_cache, "expiry": _expiry_cache}, f)
+    except Exception as e:
+        log.warning("save_state: %s", e)
+
+def load_state():
+    """Restore open signals etc. from the previous shift (same day, saved < 30 min ago)."""
+    try:
+        d = json.load(open(STATE_FILE))
+    except Exception:
+        return False
+    if d.get("date") != now_ist().date().isoformat() or time.time() - d.get("saved", 0) > 1800:
+        return False
+    open_signals.update(d.get("open", {}))
+    cooldown_until.update(d.get("cooldown", {}))
+    snaps.update(d.get("snaps", {}))
+    _rv_cache.update({k: tuple(v) for k, v in d.get("rv", {}).items()})
+    _expiry_cache.update({k: tuple(v) for k, v in d.get("expiry", {}).items()})
+    return True
+
+def daily_summary():
+    path = os.path.join(DATA_DIR, f"signals_{now_ist().date().isoformat()}.csv")
+    try:
+        rows = list(csv.DictReader(open(path)))
+    except Exception:
+        return "Day summary: no signals today."
+    buys = [r for r in rows if r["event"] == "BUY"]
+    pnl = [float(r["pnl_pct"]) for r in rows if r["event"] == "EXIT" and r["pnl_pct"] != ""]
+    if not pnl:
+        return f"Day summary: {len(buys)} signals, none closed with a price."
+    wins = 100 * sum(x > 0 for x in pnl) / len(pnl)
+    return (f"Day summary {now_ist().date().isoformat()}: {len(buys)} signals, {len(pnl)} closed, "
+            f"win {wins:.0f}%, avg P/L {sum(pnl)/len(pnl):+.1f}% (at bid, before costs)")
 
 def run_session():
     started = time.time()
@@ -502,18 +557,29 @@ def run_session():
     for n in universe:
         next_due[n] = 0
     stats["BUY"] = stats["EXIT"] = 0
-    telegram(f"Gap scanner v3 started: {len(universe)} underlyings" + (" [DRY RUN]" if DRY_RUN else ""))
+    live_state.update({"seen": False, "last_change": 0.0})
+    restored = load_state()
+    if not restored:
+        telegram(f"Gap scanner started: {len(universe)} underlyings, window {SESSION_START}-{SESSION_END} IST"
+                 + (" [DRY RUN]" if DRY_RUN else ""))
     min_gap = 60.0 / MAX_CALLS_PER_MIN
     last_call = 0.0
+    by_runtime = False
+    warned_frozen = False
     try:
         while True:
             if MAX_RUNTIME_MIN and (time.time() - started) / 60 >= MAX_RUNTIME_MIN:
+                by_runtime = True
                 break
             if session_over():
                 break
             if not market_open():
                 time.sleep(30)
                 continue
+            if not warned_frozen and time.time() - started > 900 and not market_live():
+                warned_frozen = True
+                telegram("No live price movement detected for 15 min (holiday or closed session?). "
+                         "Alerts are paused until prices move.")
             now = time.time()
             due = sorted((n for n in universe if next_due[n] <= now), key=lambda n: next_due[n])
             if not due:
@@ -531,8 +597,17 @@ def run_session():
                 log.warning("%s: %s", name, e)
             next_due[name] = time.time() + interval_for(name)
     finally:
-        still = ", ".join(s["label"] for s in open_signals.values()) or "none"
-        telegram(f"Scanner stopped. Signals {stats['BUY']}, exits {stats['EXIT']}. Still open: {still}")
+        save_state()
+        carry = by_runtime and not session_over()
+        if session_over():
+            still = ", ".join(s["label"] for s in open_signals.values())
+            telegram(daily_summary() + (f"\nStill open at close: {still}" if still else ""))
+        elif not carry:
+            telegram("Scanner stopped unexpectedly.")
+        gh_out = os.environ.get("GITHUB_OUTPUT")
+        if gh_out:
+            with open(gh_out, "a") as f:
+                f.write(f"continue={'true' if carry else 'false'}\n")
 
 def sleep_until_next_session():
     t = now_ist()
