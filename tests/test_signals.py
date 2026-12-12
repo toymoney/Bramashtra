@@ -36,7 +36,7 @@ def test_buy_and_exit_are_recorded(h, tmp_path):
         s["t0"] -= 20                     # past GAP_CLOSED_MIN_SEC
     h.scan(make_chain())                  # market catches up
     assert h.last.startswith("EXIT GAP CLOSED")
-    rows = list(csv.DictReader(open(os.path.join(str(tmp_path), "signals.csv"))))
+    rows = list(csv.DictReader(open(os.path.join(str(tmp_path), f"signals_{g.now_ist().date().isoformat()}.csv"))))
     assert [r["event"] for r in rows] == ["BUY", "EXIT"]
     assert float(rows[1]["pnl_pct"]) > 0
 

@@ -37,6 +37,8 @@ class Harness:
         for d in (g.open_signals, g.snaps, g.cooldown_until, g.stats):
             d.clear()
         g.stats.update({"BUY": 0, "EXIT": 0})
+        mp.setattr(g, "STATE_FILE", str(tmp / "state" / "state.json"))
+        g.live_state.update({"seen": True, "last_change": __import__("time").time()})  # pretend market is live
     def scan(self, rows):
         self.rows = rows
         g.scan("NIFTY", "NSE_INDEX|Nifty 50")
