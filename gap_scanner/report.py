@@ -10,11 +10,16 @@ def load(path):
     return rows
 
 def main(path="data"):
-    rows = [r for r in load(path) if r["event"] == "EXIT" and r["pnl_pct"] != ""]
+    allrows = load(path)
+    rows = [r for r in allrows if r["event"] == "EXIT" and r["pnl_pct"] != ""]
     if not rows:
         print("no closed signals yet")
         return
     groups = collections.defaultdict(list)
+    for r in allrows:      # opposite leg, recorded as a short (sold at bid, bought back at ask)
+        if r["event"] == "SHADOW_EXIT" and r["pnl_pct"] != "":
+            groups["shadow(opposite short): ALL"].append(float(r["pnl_pct"]))
+            groups["shadow exit:" + r["reason"]].append(float(r["pnl_pct"]))
     for r in rows:
         v = float(r["pnl_pct"])
         groups["ALL"].append(v)

@@ -58,8 +58,10 @@ RV_MIN_RATIO = 0.5
 RV_MAX_RATIO = 2.0
 
 SL_FRACTION = 0.5
+IV_SL_DROP = 0.10         # SL if the option's bid IV falls 10% (relative) below its entry IV
+OPP_MIN_RICH = 0.02       # opposite leg must be >2% above its fair value to be "armed"
+OPP_TOL = 0.01            # opposite leg counts as converged within 1% of its fair
 TIME_STOP_SEC = 120
-UPDATE_EVERY_SEC = 30
 GAP_CLOSED_MIN_SEC = 15
 COOLDOWN_SEC = 300
 MAX_OPEN = 6
@@ -88,7 +90,8 @@ SESSION_START = os.environ.get("SESSION_START", "09:15")
 SESSION_END = os.environ.get("SESSION_END", "15:15")
 MARKET_DAYS = {int(x) for x in os.environ.get("MARKET_DAYS", "0,1,2,3,4,5").split(",")}  # Mon=0 .. Sat=5
 FROZEN_SEC = 600          # no spot change anywhere for 10 min -> market treated as closed
-DAEMON = os.environ.get("DAEMON", "0") == "1"        # keep running day after day (VPS/Docker)
+DAEMON = os.environ.get("DAEMON", "0") == "1"
+OPS_MESSAGES = os.environ.get("OPS_MESSAGES", "1") == "1"   # start / day-summary / paused notices        # keep running day after day (VPS/Docker)
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 BASE = "https://api.upstox.com/v2"
@@ -98,7 +101,7 @@ log = logging.getLogger("gap")
 
 # ---------------- recording ----------------
 SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
-                 "sl", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
+                 "sl", "pair", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
 stats = {"BUY": 0, "EXIT": 0}
 
 def record(event, **kw):
@@ -127,6 +130,10 @@ def api_get(path, params):
         raise TokenError("Upstox token invalid or expired")
     r.raise_for_status()
     return r.json()["data"]
+
+def ops(text):
+    if OPS_MESSAGES:
+        telegram(text)
 
 def telegram(text):
     if DRY_RUN or not TG_TOKEN:
@@ -310,8 +317,52 @@ def market_live():
     """False on holidays / Saturdays / before first tick: quotes are frozen, so no signals."""
     return live_state["seen"] and time.time() - live_state["last_change"] <= FROZEN_SEC
 
-def fmt(label, verb, px, target, sl, extra=""):
-    return f"{verb} {label} at {px:.2f}\nTarget {target:.2f} , SL {sl:.2f}" + (f"\n{extra}" if extra else "")
+def evaluate_exit(s, q, opp_q, live_iv, live_fair, held):
+    """Return (verb, code, detail) or None.  verb is 'TARGET HIT' or 'SL'.
+    SL reasons: price/time, time stop, formula (fair < entry), IV drop, opposite leg converged / stopped."""
+    bid, ask = q["bid"], q["ask"]
+    decay = max(0.0, 1 - held / TIME_STOP_SEC)
+    sl_now = tick_down(s["entry"] - SL_FRACTION * (s["fair0"] - s["entry"]) * decay)
+    if bid >= s["target"]:
+        return "TARGET HIT", "TARGET", "target reached"
+    if bid <= sl_now:
+        return "SL", "SL price/time", "price/time stop"
+    if held >= TIME_STOP_SEC:
+        return "SL", "SL time stop", "time stop, gap did not close"
+    if held < GAP_CLOSED_MIN_SEC:
+        return None
+    if live_fair and ask >= 0.98 * live_fair:
+        return "TARGET HIT", "GAP CLOSED", "gap closed"
+    if live_fair and live_fair < s["entry"]:
+        return "SL", "SL formula", f"formula: fair {live_fair:.2f} fell below entry {s['entry']:.2f}"
+    if live_iv and s.get("entry_iv") and live_iv <= s["entry_iv"] * (1 - IV_SL_DROP):
+        return "SL", "SL IV", f"IV fell to {live_iv*100:.1f}% from {s['entry_iv']*100:.1f}%"
+    o = s.get("opp")
+    if o and o.get("armed") and opp_q:
+        if opp_q["mid"] <= o["fair"] * (1 + OPP_TOL):
+            return "SL", "SL opposite fair", f"opposite {o['label']} reached its fair {o['fair']:.2f}"
+        if opp_q["ask"] >= o["sl"]:
+            return "SL", "SL opposite SL", f"opposite {o['label']} hit its SL {o['sl']:.2f}"
+    return None
+
+def close_signal(key, s, name, res, bid, opp_q, held):
+    verb, code, detail = res
+    if verb == "SL":
+        telegram(f"SL ALERT: EXIT {s['label']} at {bid:.2f}\nReason: {detail}" if bid
+                 else f"SL ALERT: EXIT {s['label']} at market\nReason: {detail}")
+    else:
+        telegram(f"TARGET HIT: EXIT {s['label']} at {bid:.2f}")
+    pnl = (bid - s["entry"]) / s["entry"] * 100 if bid else ""
+    record("EXIT", symbol=name, label=s["label"], types=s["types"], entry=s["entry"], reason=code,
+           exit_px=round(bid, 2) if bid else "", pnl_pct=round(pnl, 2) if bid else "", held_s=int(held))
+    o = s.get("opp")
+    if o:   # the opposite leg is only recorded (never alerted): short at bid, bought back at ask
+        ask = opp_q["ask"] if opp_q else None
+        record("SHADOW_EXIT", symbol=name, label=o["label"], pair=s["label"], types=s["types"],
+               entry=o["entry"], fair=o["fair"], reason=code, exit_px=round(ask, 2) if ask else "",
+               pnl_pct=round((o["entry"] - ask) / o["entry"] * 100, 2) if ask else "", held_s=int(held))
+    cooldown_until[key] = time.time() + COOLDOWN_SEC
+    open_signals.pop(key, None)
 
 def manage_open(name, rows, F, T, r, tab, quotes):
     for key, s in list(open_signals.items()):
@@ -319,41 +370,44 @@ def manage_open(name, rows, F, T, r, tab, quotes):
             continue
         q = quotes.get(key)
         held = time.time() - s["t0"]
-        decay = max(0.0, 1 - held / TIME_STOP_SEC)
-        sl_now = tick_down(s["entry"] - SL_FRACTION * (s["fair0"] - s["entry"]) * decay)
+        o = s.get("opp")
+        opp_q = quotes.get(o["key"]) if o else None
         if not q:
             if held >= TIME_STOP_SEC:
-                telegram(f"EXIT TIME SL {s['label']} | no quote, exit at market")
-                record("EXIT", symbol=name, label=s["label"], types=s["types"], entry=s["entry"],
-                       reason="TIME SL (no quote)", held_s=int(held))
-                del open_signals[key]
+                close_signal(key, s, name, ("SL", "SL time stop", "no quote after time stop"), None, opp_q, held)
             continue
-        bid, ask = q["bid"], q["ask"]
-        done = None
-        if bid >= s["target"]:
-            done = "TARGET HIT"
-        elif bid <= sl_now:
-            done = "SL HIT"
-        elif held >= TIME_STOP_SEC:
-            done = "TIME SL"
-        elif held >= GAP_CLOSED_MIN_SEC:
-            idx = next((i for i, rw in enumerate(rows) if rw["strike_price"] == s["K"]), None)
-            if idx is not None:
-                sig = smile_black(tab, idx, s["K"], F)
-                if sig and ask >= 0.98 * black76(F, s["K"], T, r, sig, s["cp"]):
-                    done = "GAP CLOSED"
-        if done:
-            pnl = (bid - s["entry"]) / s["entry"] * 100
-            telegram(f"EXIT {done} {s['label']} at {bid:.2f}\n"
-                     f"Entry {s['entry']:.2f} | P/L {pnl:+.1f}% | held {int(held)}s | {s['types']}")
-            record("EXIT", symbol=name, label=s["label"], types=s["types"], entry=s["entry"],
-                   reason=done, exit_px=round(bid, 2), pnl_pct=round(pnl, 2), held_s=int(held))
-            cooldown_until[key] = time.time() + COOLDOWN_SEC
-            del open_signals[key]
-        elif time.time() - s["last_update"] >= UPDATE_EVERY_SEC:
-            s["last_update"] = time.time()
-            telegram(fmt(s["label"], "UPDATE", bid, s["target"], sl_now,
-                         f"Bid {bid:.2f} Ask {ask:.2f} | held {int(held)}s"))
+        live_fair = None
+        idx = next((i for i, rw in enumerate(rows) if rw["strike_price"] == s["K"]), None)
+        if idx is not None:
+            sig = smile_black(tab, idx, s["K"], F)
+            if sig:
+                live_fair = black76(F, s["K"], T, r, sig, s["cp"])
+        live_iv = iv76(q["bid"], F, s["K"], T, r, s["cp"])
+        res = evaluate_exit(s, q, opp_q, live_iv, live_fair, held)
+        if res:
+            close_signal(key, s, name, res, q["bid"], opp_q, held)
+
+def opposite_leg(rows, i, cp, K, F, T, r, sigB, sigN, F_spot, prev, types):
+    """The other leg at the same strike (e.g. 24050 PE when we BUY 24050 CE). Never alerted, only
+    recorded and watched: if it is rich vs its fair and later falls to that fair (or hits its SL),
+    that closes our BUY."""
+    ocp = "PE" if cp == "CE" else "CE"
+    oq = quote(rows[i].get("put_options" if cp == "CE" else "call_options"))
+    if not oq:
+        return None
+    fair = None
+    if "STALE" in types and F_spot and prev and prev["iv"].get(oq["key"]):
+        fair = black76(F_spot, K, T, r, prev["iv"][oq["key"]], ocp)
+    elif sigB and sigN:
+        fair = 0.5 * (black76(F, K, T, r, sigB, ocp) + bachelier(F, K, T, r, sigN, ocp))
+    elif sigB:
+        fair = black76(F, K, T, r, sigB, ocp)
+    if not fair or fair <= 0:
+        return None
+    entry = oq["bid"]                                   # a short would be sold at the bid
+    armed = bool(oq["mid"] > fair * (1 + OPP_MIN_RICH))
+    return {"key": oq["key"], "label": "", "cp": ocp, "entry": float(entry), "fair": round(float(fair), 2),
+            "armed": armed, "sl": round(entry + SL_FRACTION * (entry - fair), 2) if armed else None}
 
 def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes):
     D = math.exp(-r * T)
@@ -418,8 +472,12 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
             fair = min(v[1] for v in hits.values())            # conservative target
             gap = (fair - ask) / ask
             if gap >= THRESHOLD and (best is None or gap > best["gap"]):
+                types = "+".join(sorted(hits))
+                opp = opposite_leg(rows, i, cp, K, F, T, r, sigB, sigN, F_spot, prev, types)
+                if opp:
+                    opp["label"] = f"{name} {K:g} {opp['cp']}"
                 best = {"gap": gap, "K": K, "cp": cp, "q": q, "fair": fair, "i": i,
-                        "types": "+".join(sorted(hits)), "sigB": sigB or 0.2}
+                        "types": types, "sigB": sigB or 0.2, "opp": opp}
     return best
 
 def scan(name, ukey):
@@ -485,24 +543,21 @@ def scan(name, ukey):
     q, K, cp, fair = best["q"], best["K"], best["cp"], best["fair"]
     entry = q["ask"]
     target = tick_down(fair)
-    sl = tick_down(entry - SL_FRACTION * (fair - entry))
-    sig_use = iv76(q["mid"], F, K, T, r, cp) or best["sigB"]
-    g = greeks(F, K, T, r, sig_use, cp)
+    sl = tick_down(entry - SL_FRACTION * (fair - entry))      # internal; announced only when hit
+    entry_iv = iv76(entry, F, K, T, r, cp) or 0
     label = f"{name} {K:g} {cp}"
-    dvol = q["vol"] - (prev["vol"].get(q["key"], q["vol"]) if prev else q["vol"])
+    opp = best.get("opp")
     open_signals[q["key"]] = {"name": name, "label": label, "K": K, "cp": cp, "entry": entry,
                               "fair0": fair, "target": target, "t0": time.time(),
-                              "last_update": time.time(), "types": best["types"]}
+                              "types": best["types"], "entry_iv": entry_iv, "opp": opp}
     record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry,
            fair=round(fair, 2), target=target, sl=sl, gap_pct=round(best["gap"] * 100, 2),
            spot=S, fwd=round(F, 2), iv_rv=round(ratio, 2) if ratio else "")
-    move = f"{(S / prev['S'] - 1) * 100:+.2f}%" if prev else "n/a"
-    rv_txt = f"IV/RV {ratio:.2f}" if ratio else "IV/RV n/a"
-    telegram(fmt(label, "BUY", entry, target, sl,
-                 f"Signal {best['types']} | Fair {fair:.2f} | Gap {best['gap']*100:.1f}% | LTP {q['ltp']:.2f}\n"
-                 f"Delta {g['delta']:+.2f} Theta/day {g['theta']:.2f} Vega {g['vega']:.2f} | {rv_txt}\n"
-                 f"Spot {S:.2f} ({move} since last scan) Fwd {F:.2f} | ATM{best['i']-atm_idx:+d} | "
-                 f"Vol since last {dvol:+d}\nExpiry {expiry} | Time stop {TIME_STOP_SEC}s"))
+    if opp:
+        record("SHADOW_OPEN", symbol=name, label=opp["label"], pair=label, strike=K, cp=opp["cp"],
+               types=best["types"], entry=opp["entry"], fair=opp["fair"], target=opp["fair"],
+               sl=opp["sl"] if opp["armed"] else "", spot=S, fwd=round(F, 2))
+    telegram(f"BUY {label} at {entry:.2f}\nTarget {target:.2f} , SL next alert")
     log.info("signal %s %s entry %.2f fair %.2f gap %.1f%%", label, best["types"], entry, fair, best["gap"] * 100)
 
 def interval_for(name):
@@ -560,7 +615,7 @@ def run_session():
     live_state.update({"seen": False, "last_change": 0.0})
     restored = load_state()
     if not restored:
-        telegram(f"Gap scanner started: {len(universe)} underlyings, window {SESSION_START}-{SESSION_END} IST"
+        ops(f"Gap scanner started: {len(universe)} underlyings, window {SESSION_START}-{SESSION_END} IST"
                  + (" [DRY RUN]" if DRY_RUN else ""))
     min_gap = 60.0 / MAX_CALLS_PER_MIN
     last_call = 0.0
@@ -578,7 +633,7 @@ def run_session():
                 continue
             if not warned_frozen and time.time() - started > 900 and not market_live():
                 warned_frozen = True
-                telegram("No live price movement detected for 15 min (holiday or closed session?). "
+                ops("No live price movement detected for 15 min (holiday or closed session?). "
                          "Alerts are paused until prices move.")
             now = time.time()
             due = sorted((n for n in universe if next_due[n] <= now), key=lambda n: next_due[n])
@@ -601,9 +656,9 @@ def run_session():
         carry = by_runtime and not session_over()
         if session_over():
             still = ", ".join(s["label"] for s in open_signals.values())
-            telegram(daily_summary() + (f"\nStill open at close: {still}" if still else ""))
+            ops(daily_summary() + (f"\nStill open at close: {still}" if still else ""))
         elif not carry:
-            telegram("Scanner stopped unexpectedly.")
+            ops("Scanner stopped unexpectedly.")
         gh_out = os.environ.get("GITHUB_OUTPUT")
         if gh_out:
             with open(gh_out, "a") as f:
