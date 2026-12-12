@@ -1,1 +1,556 @@
+"""
+Option gap scanner v3  (Upstox API v2 -> Telegram)
 
+RESEARCH -> LOGIC MAP
+ Tham (risk-neutral valuation)      : fair value = discounted risk-neutral value; no-arbitrage parity is the anchor.
+ Black-Scholes / Savickas (Weibull) : skew matters -> volatility SMILE fitted per expiry, not one flat vol.
+ Terakado (Bachelier)               : second model (normal vol). A SMILE signal needs Black-76 AND Bachelier to agree.
+ Muravyev-Pearson-Broussard         : options LAG the stock. (a) STALE signal: re-price each option at the NEW spot
+                                      with its OLD market IV and compare with the unchanged quote.
+                                      (b) PARITY check on a leg vs the other strikes' implied forward, used as
+                                      confirmation. (c) time stop ~120s (90% of gaps close within ~100s),
+                                      skip first/last 5 min, quote-confirmation via volume change.
+ Poon-Granger (volatility survey)   : implied vol is the best forecast but biased and noisy -> use strike-combined
+                                      smile (leave-one-out), blend two models, and compare chain IV with realised
+                                      vol; if ATM IV / RV is extreme (event repricing) SMILE signals are suppressed.
+
+SIGNAL TYPES
+  SMILE  : Black-76 and Bachelier (leave-one-out smile) both say gap >= THRESHOLD
+  STALE  : spot moved since last scan, option quote did not follow, re-priced gap >= THRESHOLD
+  PARITY : confirmer (leg disagrees with other strikes' implied forward); never alone
+Alert needs SMILE or STALE.  Target = the MOST CONSERVATIVE fair among the triggered models.
+
+pip install requests numpy scipy
+env: UPSTOX_ACCESS_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+Not investment advice. Paper-trade first.
+"""
+import os, io, gzip, json, csv, sys, time, math, logging, datetime as dt
+from urllib.parse import quote as urlquote
+import requests
+import numpy as np
+from scipy.stats import norm
+from scipy.optimize import brentq
+
+# ---------------- config ----------------
+UPSTOX_TOKEN = os.environ.get("UPSTOX_ACCESS_TOKEN", "")
+TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
+
+THRESHOLD = float(os.environ.get("THRESHOLD", "0.07"))
+NEAR = 2
+SMILE_WINDOW = 6
+MIN_SMILE_POINTS = 4
+RISK_FREE = 0.065
+
+MAX_SPREAD_PCT = 0.04
+MIN_PREMIUM = 3.0
+MIN_OI = 1000
+SMILE_MAX_SPREAD = 0.15
+
+# stale-quote (spot-move) signal
+MIN_SPOT_MOVE = 0.001        # 0.10% move since last scan
+STALE_MAX_AGE = 90           # previous snapshot must be this fresh (sec)
+# parity confirmer
+PARITY_TOL = 0.0003          # of forward
+# realised-vol regime check
+RV_DAYS = 20
+RV_MIN_RATIO = 0.5
+RV_MAX_RATIO = 2.0
+
+SL_FRACTION = 0.5
+TIME_STOP_SEC = 120
+UPDATE_EVERY_SEC = 30
+GAP_CLOSED_MIN_SEC = 15
+COOLDOWN_SEC = 300
+MAX_OPEN = 6
+TICK = 0.05
+
+MAX_CALLS_PER_MIN = int(os.environ.get("MAX_CALLS_PER_MIN", "240"))
+INTERVAL_INDEX = 10
+INTERVAL_HOT = 30
+INTERVAL_COLD = 300
+INTERVAL_OPEN = 5
+
+INDEX_NAMES = {"NIFTY", "BANKNIFTY", "SENSEX"}
+FALLBACK_UNIVERSE = {
+    "NIFTY": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank",
+    "SENSEX": "BSE_INDEX|SENSEX", "RELIANCE": "NSE_EQ|INE002A01018",
+    "HDFCBANK": "NSE_EQ|INE040A01034", "INFY": "NSE_EQ|INE009A01021",
+    "SBIN": "NSE_EQ|INE062A01020", "ICICIBANK": "NSE_EQ|INE090A01021",
+    "TCS": "NSE_EQ|INE467B01029",
+}
+
+DRY_RUN = os.environ.get("DRY_RUN", "0") == "1"      # print alerts instead of sending
+DATA_DIR = os.environ.get("DATA_DIR", "data")        # where signals.csv is recorded
+MAX_RUNTIME_MIN = float(os.environ.get("MAX_RUNTIME_MIN", "0"))  # 0 = until market close
+DAEMON = os.environ.get("DAEMON", "0") == "1"        # keep running day after day (VPS/Docker)
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+BASE = "https://api.upstox.com/v2"
+HDR = {"Accept": "application/json", "Authorization": f"Bearer {UPSTOX_TOKEN}"}
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+log = logging.getLogger("gap")
+
+# ---------------- recording ----------------
+SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
+                 "sl", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
+stats = {"BUY": 0, "EXIT": 0}
+
+def record(event, **kw):
+    """Append one row to DATA_DIR/signals.csv (BUY rows on entry, EXIT rows on exit)."""
+    stats[event] = stats.get(event, 0) + 1
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        path = os.path.join(DATA_DIR, "signals.csv")
+        new = not os.path.exists(path)
+        row = {"ts": now_ist().isoformat(timespec="seconds"), "event": event, **kw}
+        with open(path, "a", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=SIGNAL_FIELDS, extrasaction="ignore")
+            if new:
+                w.writeheader()
+            w.writerow(row)
+    except Exception as e:
+        log.warning("record failed: %s", e)
+
+# ---------------- plumbing ----------------
+class TokenError(Exception):
+    pass
+
+def api_get(path, params):
+    r = requests.get(BASE + path, params=params, headers=HDR, timeout=10)
+    if r.status_code == 401:
+        raise TokenError("Upstox token invalid or expired")
+    r.raise_for_status()
+    return r.json()["data"]
+
+def telegram(text):
+    if DRY_RUN or not TG_TOKEN:
+        print("[ALERT]\n" + text + "\n", flush=True)
+        return
+    try:
+        requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                      json={"chat_id": TG_CHAT, "text": text}, timeout=10)
+    except Exception as e:
+        log.warning("telegram failed: %s", e)
+
+def now_ist(): return dt.datetime.now(IST)
+def tick_down(x): return math.floor(x / TICK + 1e-9) * TICK
+
+def market_open():
+    t = now_ist()
+    return t.weekday() < 5 and dt.time(9, 20) <= t.time() <= dt.time(15, 25)
+
+def years_to_expiry(expiry):
+    exp = dt.datetime.fromisoformat(expiry[:10]).replace(hour=15, minute=30, tzinfo=IST)
+    return max((exp - now_ist()).total_seconds(), 60) / (365 * 24 * 3600)
+
+def build_universe():
+    uni = {}
+    try:
+        for seg_file in ("NSE", "BSE"):
+            url = f"https://assets.upstox.com/market-quote/instruments/exchange/{seg_file}.json.gz"
+            raw = requests.get(url, timeout=60).content
+            for ins in json.loads(gzip.GzipFile(fileobj=io.BytesIO(raw)).read()):
+                if ins.get("segment") in ("NSE_FO", "BSE_FO") and ins.get("instrument_type") in ("CE", "PE"):
+                    sym, key = ins.get("underlying_symbol"), ins.get("underlying_key")
+                    if not sym or not key:
+                        continue
+                    if ins.get("underlying_type") == "INDEX" and sym not in INDEX_NAMES:
+                        continue
+                    uni[sym] = key
+    except Exception as e:
+        log.warning("instrument master failed (%s) -> fallback list", e)
+    return uni or dict(FALLBACK_UNIVERSE)
+
+_expiry_cache = {}
+def nearest_expiry(key):
+    today = now_ist().date().isoformat()
+    hit = _expiry_cache.get(key)
+    if hit and hit[0] == today:
+        return hit[1]
+    contracts = api_get("/option/contract", {"instrument_key": key})
+    exps = sorted({str(c["expiry"])[:10] for c in contracts if str(c["expiry"])[:10] > today})
+    _expiry_cache[key] = (today, exps[0])
+    return exps[0]
+
+_rv_cache = {}
+def realised_vol(ukey):
+    """Annualised close-to-close vol over RV_DAYS (Poon-Granger: sanity anchor for implied vol)."""
+    today = now_ist().date().isoformat()
+    hit = _rv_cache.get(ukey)
+    if hit and hit[0] == today:
+        return hit[1]
+    rv = None
+    try:
+        frm = (now_ist().date() - dt.timedelta(days=45)).isoformat()
+        data = api_get(f"/historical-candle/{urlquote(ukey, safe='')}/day/{today}/{frm}", {})
+        closes = [c[4] for c in data["candles"]][:RV_DAYS + 1]      # newest first
+        if len(closes) >= 10:
+            rets = np.diff(np.log(closes[::-1]))
+            rv = float(np.std(rets, ddof=1) * math.sqrt(252))
+    except Exception as e:
+        log.warning("rv %s: %s", ukey, e)
+    _rv_cache[ukey] = (today, rv)
+    return rv
+
+# ---------------- pricing: Black-76 + Bachelier + Greeks ----------------
+def black76(F, K, T, r, sig, cp):
+    D, s = math.exp(-r * T), sig * math.sqrt(T)
+    d1 = (math.log(F / K) + 0.5 * s * s) / s
+    d2 = d1 - s
+    if cp == "CE":
+        return D * (F * norm.cdf(d1) - K * norm.cdf(d2))
+    return D * (K * norm.cdf(-d2) - F * norm.cdf(-d1))
+
+def iv76(price, F, K, T, r, cp):
+    D = math.exp(-r * T)
+    intrinsic = D * max(0.0, F - K) if cp == "CE" else D * max(0.0, K - F)
+    if price <= intrinsic + 1e-6:
+        return None
+    try:
+        return brentq(lambda s: black76(F, K, T, r, s, cp) - price, 1e-4, 5.0)
+    except ValueError:
+        return None
+
+def bachelier(F, K, T, r, sn, cp):
+    """Terakado / Bachelier: normal model, sn is vol in index points."""
+    D, s = math.exp(-r * T), sn * math.sqrt(T)
+    d = (F - K) / s
+    if cp == "CE":
+        return D * ((F - K) * norm.cdf(d) + s * norm.pdf(d))
+    return D * ((K - F) * norm.cdf(-d) + s * norm.pdf(d))
+
+def ivn(price, F, K, T, r, cp):
+    D = math.exp(-r * T)
+    intrinsic = D * max(0.0, F - K) if cp == "CE" else D * max(0.0, K - F)
+    if price <= intrinsic + 1e-6:
+        return None
+    try:
+        return brentq(lambda s: bachelier(F, K, T, r, s, cp) - price, 1e-6, F)
+    except ValueError:
+        return None
+
+def greeks(F, K, T, r, sig, cp):
+    D, s = math.exp(-r * T), sig * math.sqrt(T)
+    d1 = (math.log(F / K) + 0.5 * s * s) / s
+    delta = D * (norm.cdf(d1) if cp == "CE" else norm.cdf(d1) - 1)
+    gamma = D * norm.pdf(d1) / (F * s)
+    vega = D * F * norm.pdf(d1) * math.sqrt(T) / 100
+    p0 = black76(F, K, T, r, sig, cp)
+    p1 = black76(F, K, max(T - 1 / 365, 1e-6), r, sig, cp)
+    return {"delta": delta, "gamma": gamma, "vega": vega, "theta": p1 - p0}
+
+def quote(side):
+    md = (side or {}).get("market_data") or {}
+    bid, ask = md.get("bid_price") or 0, md.get("ask_price") or 0
+    if bid <= 0 or ask <= 0 or ask < bid:
+        return None
+    return {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ltp": md.get("ltp") or 0,
+            "oi": md.get("oi") or 0, "vol": md.get("volume") or 0, "key": side.get("instrument_key")}
+
+def implied_forward(rows, atm_idx, T, r):
+    fs = []
+    for i in range(max(0, atm_idx - NEAR), min(len(rows), atm_idx + NEAR + 1)):
+        c, p = quote(rows[i].get("call_options")), quote(rows[i].get("put_options"))
+        if c and p:
+            fs.append(rows[i]["strike_price"] + math.exp(r * T) * (c["mid"] - p["mid"]))
+    return float(np.median(fs)) if fs else None
+
+def smile_tables(rows, F, T, r, lo, hi):
+    """OTM-side mids -> Black IV table and Bachelier normal-vol table, keyed by row index."""
+    tb, tn = {}, {}
+    for i in range(lo, hi):
+        K = rows[i]["strike_price"]
+        cp, side = ("PE", rows[i].get("put_options")) if K < F else ("CE", rows[i].get("call_options"))
+        q = quote(side)
+        if not q or (q["ask"] - q["bid"]) / q["mid"] > SMILE_MAX_SPREAD:
+            continue
+        iv = iv76(q["mid"], F, K, T, r, cp)
+        if iv:
+            tb[i] = (math.log(K / F), iv)
+        sn = ivn(q["mid"], F, K, T, r, cp)
+        if sn:
+            tn[i] = ((K - F) / F, sn / F)
+    return tb, tn
+
+def loo_fit(tab, i, x):
+    pts = [v for j, v in tab.items() if j != i]
+    if len(pts) < MIN_SMILE_POINTS:
+        return None
+    xs, ys = zip(*pts)
+    a, b, c = np.polyfit(xs, ys, 2)
+    return a * x * x + b * x + c
+
+def smile_black(tab, i, K, F):
+    s = loo_fit(tab, i, math.log(K / F))
+    return s if s is not None and 0.01 < s < 3 else None
+
+def smile_normal(tabn, i, K, F):
+    s = loo_fit(tabn, i, (K - F) / F)
+    return s * F if s is not None and s > 1e-5 else None
+
+# ---------------- state ----------------
+open_signals, cooldown_until, liq_hot, next_due, snaps = {}, {}, {}, {}, {}
+
+def fmt(label, verb, px, target, sl, extra=""):
+    return f"{verb} {label} at {px:.2f}\nTarget {target:.2f} , SL {sl:.2f}" + (f"\n{extra}" if extra else "")
+
+def manage_open(name, rows, F, T, r, tab, quotes):
+    for key, s in list(open_signals.items()):
+        if s["name"] != name:
+            continue
+        q = quotes.get(key)
+        held = time.time() - s["t0"]
+        decay = max(0.0, 1 - held / TIME_STOP_SEC)
+        sl_now = tick_down(s["entry"] - SL_FRACTION * (s["fair0"] - s["entry"]) * decay)
+        if not q:
+            if held >= TIME_STOP_SEC:
+                telegram(f"EXIT TIME SL {s['label']} | no quote, exit at market")
+                record("EXIT", symbol=name, label=s["label"], types=s["types"], entry=s["entry"],
+                       reason="TIME SL (no quote)", held_s=int(held))
+                del open_signals[key]
+            continue
+        bid, ask = q["bid"], q["ask"]
+        done = None
+        if bid >= s["target"]:
+            done = "TARGET HIT"
+        elif bid <= sl_now:
+            done = "SL HIT"
+        elif held >= TIME_STOP_SEC:
+            done = "TIME SL"
+        elif held >= GAP_CLOSED_MIN_SEC:
+            idx = next((i for i, rw in enumerate(rows) if rw["strike_price"] == s["K"]), None)
+            if idx is not None:
+                sig = smile_black(tab, idx, s["K"], F)
+                if sig and ask >= 0.98 * black76(F, s["K"], T, r, sig, s["cp"]):
+                    done = "GAP CLOSED"
+        if done:
+            pnl = (bid - s["entry"]) / s["entry"] * 100
+            telegram(f"EXIT {done} {s['label']} at {bid:.2f}\n"
+                     f"Entry {s['entry']:.2f} | P/L {pnl:+.1f}% | held {int(held)}s | {s['types']}")
+            record("EXIT", symbol=name, label=s["label"], types=s["types"], entry=s["entry"],
+                   reason=done, exit_px=round(bid, 2), pnl_pct=round(pnl, 2), held_s=int(held))
+            cooldown_until[key] = time.time() + COOLDOWN_SEC
+            del open_signals[key]
+        elif time.time() - s["last_update"] >= UPDATE_EVERY_SEC:
+            s["last_update"] = time.time()
+            telegram(fmt(s["label"], "UPDATE", bid, s["target"], sl_now,
+                         f"Bid {bid:.2f} Ask {ask:.2f} | held {int(held)}s"))
+
+def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes):
+    D = math.exp(-r * T)
+    lo, hi = max(0, atm_idx - NEAR), min(len(rows), atm_idx + NEAR + 1)
+
+    # stale-quote gate (Muravyev): spot moved vs previous scan
+    F_spot = None
+    if prev and time.time() - prev["t"] <= STALE_MAX_AGE and abs(S / prev["S"] - 1) >= MIN_SPOT_MOVE:
+        F_spot = S * prev["basis"]
+
+    # parity implied forwards per strike (mid, bid, ask)
+    par = {}
+    for i in range(lo, hi):
+        c, p = quote(rows[i].get("call_options")), quote(rows[i].get("put_options"))
+        if c and p:
+            K = rows[i]["strike_price"]
+            par[i] = {"mid": K + (c["mid"] - p["mid"]) / D,
+                      "bid": K + (c["bid"] - p["ask"]) / D,
+                      "ask": K + (c["ask"] - p["bid"]) / D, "c": c, "p": p}
+
+    best = None
+    for i in range(lo, hi):
+        K = rows[i]["strike_price"]
+        sigB = smile_black(tab, i, K, F)
+        sigN = smile_normal(tabn, i, K, F)
+        others = [v["mid"] for j, v in par.items() if j != i]
+        Fmed = float(np.median(others)) if len(others) >= 2 else None
+        for cp, side in (("CE", rows[i].get("call_options")), ("PE", rows[i].get("put_options"))):
+            q = quote(side)
+            if (not q or q["key"] in open_signals or cooldown_until.get(q["key"], 0) > time.time()
+                    or q["mid"] < MIN_PREMIUM or q["oi"] < MIN_OI
+                    or (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT):
+                continue
+            ask = q["ask"]
+            hits = {}   # type -> (gap, fair)
+
+            # PARITY confirmer
+            parity_fair = None
+            if Fmed is not None and i in par:
+                other = par[i]["p"] if cp == "CE" else par[i]["c"]
+                parity_fair = (other["mid"] + D * (Fmed - K)) if cp == "CE" else (other["mid"] - D * (Fmed - K))
+                lowside = par[i]["ask"] < Fmed - PARITY_TOL * F if cp == "CE" else par[i]["bid"] > Fmed + PARITY_TOL * F
+                if lowside and (parity_fair - ask) / ask >= THRESHOLD:
+                    hits["PARITY"] = ((parity_fair - ask) / ask, parity_fair)
+
+            # SMILE: Black-76 AND Bachelier agree, vol regime sane, parity does not contradict
+            if sigB and sigN and regime_ok:
+                fB, fN = black76(F, K, T, r, sigB, cp), bachelier(F, K, T, r, sigN, cp)
+                if min(fB, fN) > 0 and (fB - ask) / ask >= THRESHOLD and (fN - ask) / ask >= THRESHOLD:
+                    if parity_fair is None or parity_fair >= ask:
+                        f = min(fB, fN)
+                        hits["SMILE"] = ((f - ask) / ask, f)
+
+            # STALE: re-price at new spot with the option's own old IV
+            if F_spot and prev["iv"].get(q["key"]):
+                fS = black76(F_spot, K, T, r, prev["iv"][q["key"]], cp)
+                if (fS - ask) / ask >= THRESHOLD:
+                    hits["STALE"] = ((fS - ask) / ask, fS)
+
+            if not ({"SMILE", "STALE"} & set(hits)):
+                continue
+            fair = min(v[1] for v in hits.values())            # conservative target
+            gap = (fair - ask) / ask
+            if gap >= THRESHOLD and (best is None or gap > best["gap"]):
+                best = {"gap": gap, "K": K, "cp": cp, "q": q, "fair": fair, "i": i,
+                        "types": "+".join(sorted(hits)), "sigB": sigB or 0.2}
+    return best
+
+def scan(name, ukey):
+    r = RISK_FREE
+    expiry = nearest_expiry(ukey)
+    rows = sorted(api_get("/option/chain", {"instrument_key": ukey, "expiry_date": expiry}),
+                  key=lambda x: x["strike_price"])
+    if len(rows) < 2 * NEAR + 3:
+        return
+    S = rows[0]["underlying_spot_price"]
+    T = years_to_expiry(expiry)
+    atm_idx = min(range(len(rows)), key=lambda i: abs(rows[i]["strike_price"] - S))
+
+    quotes = {}
+    for rw in rows:
+        for side in (rw.get("call_options"), rw.get("put_options")):
+            q = quote(side)
+            if q:
+                quotes[q["key"]] = q
+
+    c0, p0 = quote(rows[atm_idx].get("call_options")), quote(rows[atm_idx].get("put_options"))
+    liq_hot[name] = bool(c0 and p0 and
+                         max((c0["ask"] - c0["bid"]) / c0["mid"], (p0["ask"] - p0["bid"]) / p0["mid"]) <= MAX_SPREAD_PCT
+                         and min(c0["oi"], p0["oi"]) >= MIN_OI)
+
+    F = implied_forward(rows, atm_idx, T, r) or S * math.exp(r * T)
+    lo, hi = max(0, atm_idx - SMILE_WINDOW), min(len(rows), atm_idx + SMILE_WINDOW + 1)
+    tab, tabn = smile_tables(rows, F, T, r, lo, hi)
+
+    # Poon-Granger regime check: chain ATM IV vs realised vol
+    K_atm = rows[atm_idx]["strike_price"]
+    sig_atm = loo_fit(tab, -1, math.log(K_atm / F)) if len(tab) >= MIN_SMILE_POINTS else None
+    rv = realised_vol(ukey)
+    ratio = (sig_atm / rv) if (sig_atm and rv) else None
+    regime_ok = ratio is None or RV_MIN_RATIO <= ratio <= RV_MAX_RATIO
+
+    manage_open(name, rows, F, T, r, tab, quotes)
+
+    prev = snaps.get(name)
+    if prev and prev.get("expiry") != expiry:
+        prev = None
+    best = None
+    if len(open_signals) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
+        best = find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes)
+
+    # snapshot for the next scan (market IV of ATM+/-NEAR options, spot, basis, volume)
+    iv_now, vol_now = {}, {}
+    for i in range(max(0, atm_idx - NEAR), min(len(rows), atm_idx + NEAR + 1)):
+        for cp, side in (("CE", rows[i].get("call_options")), ("PE", rows[i].get("put_options"))):
+            q = quote(side)
+            if q:
+                iv = iv76(q["mid"], F, rows[i]["strike_price"], T, r, cp)
+                if iv:
+                    iv_now[q["key"]] = iv
+                vol_now[q["key"]] = q["vol"]
+    snaps[name] = {"t": time.time(), "S": S, "basis": F / S, "iv": iv_now,
+                   "vol": vol_now, "expiry": expiry}
+
+    if not best:
+        return
+    q, K, cp, fair = best["q"], best["K"], best["cp"], best["fair"]
+    entry = q["ask"]
+    target = tick_down(fair)
+    sl = tick_down(entry - SL_FRACTION * (fair - entry))
+    sig_use = iv76(q["mid"], F, K, T, r, cp) or best["sigB"]
+    g = greeks(F, K, T, r, sig_use, cp)
+    label = f"{name} {K:g} {cp}"
+    dvol = q["vol"] - (prev["vol"].get(q["key"], q["vol"]) if prev else q["vol"])
+    open_signals[q["key"]] = {"name": name, "label": label, "K": K, "cp": cp, "entry": entry,
+                              "fair0": fair, "target": target, "t0": time.time(),
+                              "last_update": time.time(), "types": best["types"]}
+    record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry,
+           fair=round(fair, 2), target=target, sl=sl, gap_pct=round(best["gap"] * 100, 2),
+           spot=S, fwd=round(F, 2), iv_rv=round(ratio, 2) if ratio else "")
+    move = f"{(S / prev['S'] - 1) * 100:+.2f}%" if prev else "n/a"
+    rv_txt = f"IV/RV {ratio:.2f}" if ratio else "IV/RV n/a"
+    telegram(fmt(label, "BUY", entry, target, sl,
+                 f"Signal {best['types']} | Fair {fair:.2f} | Gap {best['gap']*100:.1f}% | LTP {q['ltp']:.2f}\n"
+                 f"Delta {g['delta']:+.2f} Theta/day {g['theta']:.2f} Vega {g['vega']:.2f} | {rv_txt}\n"
+                 f"Spot {S:.2f} ({move} since last scan) Fwd {F:.2f} | ATM{best['i']-atm_idx:+d} | "
+                 f"Vol since last {dvol:+d}\nExpiry {expiry} | Time stop {TIME_STOP_SEC}s"))
+    log.info("signal %s %s entry %.2f fair %.2f gap %.1f%%", label, best["types"], entry, fair, best["gap"] * 100)
+
+def interval_for(name):
+    if any(s["name"] == name for s in open_signals.values()):
+        return INTERVAL_OPEN
+    if name in INDEX_NAMES:
+        return INTERVAL_INDEX
+    return INTERVAL_HOT if liq_hot.get(name, True) else INTERVAL_COLD
+
+def session_over():
+    t = now_ist()
+    return t.weekday() >= 5 or t.time() > dt.time(15, 30)
+
+def run_session():
+    started = time.time()
+    universe = build_universe()
+    for n in universe:
+        next_due[n] = 0
+    stats["BUY"] = stats["EXIT"] = 0
+    telegram(f"Gap scanner v3 started: {len(universe)} underlyings" + (" [DRY RUN]" if DRY_RUN else ""))
+    min_gap = 60.0 / MAX_CALLS_PER_MIN
+    last_call = 0.0
+    try:
+        while True:
+            if MAX_RUNTIME_MIN and (time.time() - started) / 60 >= MAX_RUNTIME_MIN:
+                break
+            if session_over():
+                break
+            if not market_open():
+                time.sleep(30)
+                continue
+            now = time.time()
+            due = sorted((n for n in universe if next_due[n] <= now), key=lambda n: next_due[n])
+            if not due:
+                time.sleep(0.5)
+                continue
+            name = due[0]
+            time.sleep(max(0.0, min_gap - (time.time() - last_call)))
+            last_call = time.time()
+            try:
+                scan(name, universe[name])
+            except TokenError:
+                telegram("Upstox token invalid or expired. Update UPSTOX_ACCESS_TOKEN and restart.")
+                sys.exit(2)
+            except Exception as e:
+                log.warning("%s: %s", name, e)
+            next_due[name] = time.time() + interval_for(name)
+    finally:
+        still = ", ".join(s["label"] for s in open_signals.values()) or "none"
+        telegram(f"Scanner stopped. Signals {stats['BUY']}, exits {stats['EXIT']}. Still open: {still}")
+
+def sleep_until_next_session():
+    t = now_ist()
+    nxt = t.replace(hour=9, minute=10, second=0, microsecond=0)
+    if t >= nxt:
+        nxt += dt.timedelta(days=1)
+    while nxt.weekday() >= 5:
+        nxt += dt.timedelta(days=1)
+    time.sleep(max(60, (nxt - t).total_seconds()))
+
+def main():
+    if not DAEMON:
+        run_session()
+        return
+    while True:                       # VPS / Docker mode
+        if not session_over():
+            run_session()
+        sleep_until_next_session()
+
+if __name__ == "__main__":
+    main()
