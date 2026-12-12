@@ -1,1 +1,57 @@
+name: scanner
+on:
+  schedule:
+    - cron: "40 3 * * 1-5"    # 09:10 IST, morning shift
+    - cron: "5 9 * * 1-5"     # 14:35 IST, afternoon shift (queues behind the morning shift)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print alerts in the log instead of sending to Telegram"
+        type: boolean
+        default: true
 
+concurrency:
+  group: scanner
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350            # GitHub hard limit is 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run scanner
+        env:
+          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '1' || '0' }}
+          MAX_RUNTIME_MIN: "335"    # stop cleanly before the job limit
+        run: python -u -m gap_scanner.scanner
+      - name: Summary of recorded signals
+        if: always()
+        run: python -m gap_scanner.report || true
+      - name: Upload records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: records-${{ github.run_id }}
+          path: data/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Tell me if the run crashed
+        if: failure()
+        env:
+          TG: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          curl -s "https://api.telegram.org/bot${TG}/sendMessage" \
+            -d chat_id="${CHAT}" -d text="Scanner workflow FAILED: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
