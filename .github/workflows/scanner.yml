@@ -57,6 +57,8 @@ jobs:
           CYCLE_SEC: "10"            # one pass over all liquid names every ~10 s
           CONFIRM: "1"               # re-quote option + spot right before every alert
           MAX_ALERTS_PER_DAY: "8"
+          MIN_LOTS: "3"              # best bid and best ask must each show this many lots
+          MAX_HOT: "60"              # most liquid names polled every cycle (API budget)
           STRONG_GAP: "0.10"         # one signal type alone must show >= 10%; otherwise two types must agree
           OPS_MESSAGES: "1"          # 0 = only BUY and SL alerts (no start / day-summary notices)
         run: python -u -m gap_scanner.scanner
