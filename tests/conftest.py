@@ -5,14 +5,15 @@ from gap_scanner import scanner as g
 
 T = 7 / 365
 R = g.RISK_FREE
+QTY = {}          # tests can change the displayed top-of-book size
 
-def make_chain(S=24000, perturb=None, mult=1.0, frozen_spot=None, perturbs=None):
+def make_chain(S=24000, perturb=None, mult=1.0, frozen_spot=None, perturbs=None, strikes=None):
     """Synthetic Nifty chain with a skewed smile. frozen_spot = quotes still priced at an old spot."""
     def fwd(x): return x * math.exp(R * T)
     def iv_at(K, F): k = math.log(K / F); return 0.14 - 0.25 * k + 1.5 * k * k
     F = fwd(frozen_spot or S)
     rows = []
-    for K in range(23500, 24501, 50):
+    for K in (strikes or range(23500, 24501, 50)):
         def side(cp):
             p = g.black76(F, K, T, R, iv_at(K, F), cp)
             if perturb == (K, cp):
@@ -20,7 +21,8 @@ def make_chain(S=24000, perturb=None, mult=1.0, frozen_spot=None, perturbs=None)
             if perturbs and (K, cp) in perturbs:
                 p *= perturbs[(K, cp)]
             return {"instrument_key": f"X|{K}{cp}",
-                    "market_data": {"ltp": p, "oi": 50000, "volume": 100,
+                    "market_data": {"ltp": p, "oi": 50000, "volume": 100, "bid_qty": QTY.get("bid", 5000),
+                                    "ask_qty": QTY.get("ask", 5000),
                                     "bid_price": round(p * 0.998 / 0.05) * 0.05,
                                     "ask_price": round(p * 1.002 / 0.05 + 0.5) * 0.05}}
         rows.append({"strike_price": K, "underlying_spot_price": S,
@@ -38,6 +40,9 @@ class Harness:
         mp.setattr(g, "DATA_DIR", str(tmp))
         for d in (g.open_signals, g.snaps, g.cooldown_until, g.stats, g.last_S, g.CONTRACTS, g.liq_hot):
             d.clear()
+        QTY.clear()
+        g.LOT_SIZE.clear(); g.LOT_SIZE["NIFTY"] = 75          # 5,000 units = 66 lots
+        g.liq_score.clear()
         mp.setattr(g, "CONFIRM", False)               # confirmation has its own tests
         g.alert_state.update({"date": "", "n": 0, "last": 0.0})
         mp.setattr(g, "MIN_ALERT_GAP_SEC", 0)
@@ -53,3 +58,14 @@ class Harness:
 @pytest.fixture
 def h(monkeypatch, tmp_path):
     return Harness(monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def ex(h, monkeypatch):
+    from test_feed import FakeExchange
+    e = FakeExchange()
+    g.CONTRACTS["NIFTY"] = {"expiry": "2026-12-19",
+                            "strikes": [(float(k), f"X|{k}CE", f"X|{k}PE") for k in range(23500, 24501, 50)]}
+    monkeypatch.setattr(g, "fetch_quotes", e.quotes)
+    e.h = h
+    return e

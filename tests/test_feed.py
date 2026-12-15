@@ -109,18 +109,10 @@ class FakeExchange:
                 by_key[side["instrument_key"]] = {
                     "instrument_token": side["instrument_key"], "last_price": md["ltp"], "oi": md["oi"],
                     "volume": md["volume"], "timestamp": self.now_ts(),
-                    "depth": {"buy": [{"price": md["bid_price"]}], "sell": [{"price": md["ask_price"]}]}}
+                    "depth": {"buy": [{"price": md["bid_price"], "quantity": md["bid_qty"]}],
+                              "sell": [{"price": md["ask_price"], "quantity": md["ask_qty"]}]}}
         by_key["IDX"] = {"instrument_token": "IDX", "last_price": self.S, "timestamp": self.now_ts()}
         return {k: by_key[k] for k in keys if k in by_key}
-
-@pytest.fixture
-def ex(h, monkeypatch):
-    e = FakeExchange()
-    g.CONTRACTS["NIFTY"] = {"expiry": "2026-12-19",
-                            "strikes": [(float(k), f"X|{k}CE", f"X|{k}PE") for k in range(23500, 24501, 50)]}
-    monkeypatch.setattr(g, "fetch_quotes", e.quotes)
-    e.h = h
-    return e
 
 U = {"NIFTY": "IDX"}
 

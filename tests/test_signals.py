@@ -52,7 +52,7 @@ def test_target_or_gap_closed_exit_is_recorded(h, tmp_path):
     h.scan(make_chain()); h.scan(make_chain(perturbs=CHEAP_CE))
     age(20)
     h.scan(make_chain())                         # market catches up
-    assert h.last.startswith("TARGET HIT: EXIT NIFTY 24050 CE at ")
+    assert h.last.startswith("GAP CLOSED: EXIT NIFTY 24050 CE at ")
     ev = [r["event"] for r in rows_of(tmp_path)]
     assert ev[0] == "BUY" and "EXIT" in ev
     ex = [r for r in rows_of(tmp_path) if r["event"] == "EXIT"][0]
