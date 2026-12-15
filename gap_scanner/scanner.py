@@ -24,7 +24,7 @@ pip install requests numpy scipy
 env: UPSTOX_ACCESS_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 Not investment advice. Paper-trade first.
 """
-import os, io, gzip, json, csv, sys, time, math, logging, datetime as dt
+import os, io, gzip, json, csv, sys, time, math, logging, collections, datetime as dt
 from urllib.parse import quote as urlquote
 import requests
 import numpy as np
@@ -42,14 +42,14 @@ SMILE_WINDOW = 6
 MIN_SMILE_POINTS = 4
 RISK_FREE = 0.065
 
-MAX_SPREAD_PCT = 0.04
-MIN_PREMIUM = 3.0
+MAX_SPREAD_PCT = 0.03       # (ask-bid)/mid must be <= 3%
+MIN_PREMIUM = 6.0
 MIN_OI = 1000
 SMILE_MAX_SPREAD = 0.15
 
 # stale-quote (spot-move) signal
 MIN_SPOT_MOVE = 0.001        # 0.10% move since last scan
-STALE_MAX_AGE = 90           # previous snapshot must be this fresh (sec)
+STALE_MAX_AGE = 25           # previous snapshot must be this fresh (sec); batch cycle is ~10 s
 # parity confirmer
 PARITY_TOL = 0.0003          # of forward
 # realised-vol regime check
@@ -67,11 +67,28 @@ COOLDOWN_SEC = 300
 MAX_OPEN = 6
 TICK = 0.05
 
-MAX_CALLS_PER_MIN = int(os.environ.get("MAX_CALLS_PER_MIN", "240"))
-INTERVAL_INDEX = 10
+# ---- data feed + Upstox rate limits (official: 50/s, 500/min, 2000 per 30 min per API) ----
+DATA_MODE = os.environ.get("DATA_MODE", "quotes")          # quotes = batched market quotes | chain = legacy
+CYCLE_SEC = float(os.environ.get("CYCLE_SEC", "10"))       # one full pass over all hot names
+COLD_EVERY = 6                                             # illiquid names are refreshed every 6th cycle
+WINDOW_STRIKES = SMILE_WINDOW + 1
+QUOTE_CHUNK = int(os.environ.get("QUOTE_CHUNK", "300"))    # instrument keys per quotes request
+LIMIT_PER_SEC = int(os.environ.get("LIMIT_PER_SEC", "8"))
+LIMIT_PER_MIN = int(os.environ.get("LIMIT_PER_MIN", "300"))
+LIMIT_PER_30MIN = int(os.environ.get("LIMIT_PER_30MIN", "1700"))   # official limit 2000, keep headroom
+
+# ---- "few but best" alert quality ----
+STRONG_GAP = float(os.environ.get("STRONG_GAP", "0.10"))   # one signal type alone needs >= 10% gap ...
+#                                                            ... otherwise two independent types must agree
+MIN_GAP_SPREAD_MULT = 3.0                                  # gap must be >= 3x the bid-ask spread
+CONFIRM = os.environ.get("CONFIRM", "1") == "1"            # re-quote option + spot just before alerting
+MAX_ALERTS_PER_DAY = int(os.environ.get("MAX_ALERTS_PER_DAY", "8"))
+MIN_ALERT_GAP_SEC = int(os.environ.get("MIN_ALERT_GAP_SEC", "45"))
+INTERVAL_INDEX = 10       # chain mode only
 INTERVAL_HOT = 30
 INTERVAL_COLD = 300
-INTERVAL_OPEN = 5
+INTERVAL_OPEN = 10
+MAX_CHAIN_NAMES = 40      # chain mode only: the REST chain call is too expensive for 200+ names
 
 INDEX_NAMES = {"NIFTY", "BANKNIFTY", "SENSEX"}
 FALLBACK_UNIVERSE = {
@@ -101,7 +118,7 @@ log = logging.getLogger("gap")
 
 # ---------------- recording ----------------
 SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
-                 "sl", "pair", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
+                 "sl", "pair", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
 stats = {"BUY": 0, "EXIT": 0}
 
 def record(event, **kw):
@@ -124,10 +141,55 @@ def record(event, **kw):
 class TokenError(Exception):
     pass
 
+class RateLimited(Exception):
+    def __init__(self, retry_after):
+        super().__init__(f"429 rate limited, retry after {retry_after}s")
+        self.retry_after = retry_after
+
+class RateLimiter:
+    """Sliding-window limiter (per second / minute / 30 minutes). The 2,000-per-30-min limit is the one
+    that bites: 240 calls/min exhausts it in ~8 minutes and everything after that is a 429."""
+    def __init__(self, per_sec, per_min, per_30):
+        self.limits = [(1.0, per_sec), (60.0, per_min), (1800.0, per_30)]
+        self.calls = collections.deque()
+        self.blocked_until = 0.0
+
+    def acquire(self):
+        while True:
+            now = time.time()
+            while self.calls and self.calls[0] < now - 1800:
+                self.calls.popleft()
+            wait = max(0.0, self.blocked_until - now)
+            for win, lim in self.limits:
+                recent = [t for t in self.calls if t > now - win]
+                if len(recent) >= lim:
+                    wait = max(wait, recent[-lim] + win - now)
+            if wait <= 0:
+                self.calls.append(now)
+                return
+            time.sleep(min(wait, 5.0))
+
+    def penalize(self, secs):
+        self.blocked_until = max(self.blocked_until, time.time() + secs)
+
+    def used(self, window=1800.0):
+        now = time.time()
+        return sum(1 for t in self.calls if t > now - window)
+
+limiter = RateLimiter(LIMIT_PER_SEC, LIMIT_PER_MIN, LIMIT_PER_30MIN)
+
 def api_get(path, params):
-    r = requests.get(BASE + path, params=params, headers=HDR, timeout=10)
+    limiter.acquire()
+    r = requests.get(BASE + path, params=params, headers=HDR, timeout=15)
     if r.status_code == 401:
         raise TokenError("Upstox token invalid or expired")
+    if r.status_code == 429:
+        try:
+            ra = float(r.headers.get("Retry-After") or 30)
+        except ValueError:
+            ra = 30.0
+        limiter.penalize(max(ra, 20.0))
+        raise RateLimited(ra)
     r.raise_for_status()
     return r.json()["data"]
 
@@ -164,13 +226,27 @@ def years_to_expiry(expiry):
     exp = dt.datetime.fromisoformat(expiry[:10]).replace(hour=15, minute=30, tzinfo=IST)
     return max((exp - now_ist()).total_seconds(), 60) / (365 * 24 * 3600)
 
+CONTRACTS = {}   # name -> {"expiry": "YYYY-MM-DD", "strikes": [(K, ce_key, pe_key), ...]}
+
+def _expiry_date(v):
+    try:
+        if isinstance(v, (int, float)) or str(v).isdigit():
+            return dt.datetime.fromtimestamp(float(v) / 1000, IST).date()
+        return dt.date.fromisoformat(str(v)[:10])
+    except Exception:
+        return None
+
 def build_universe():
-    uni = {}
+    """name -> underlying instrument_key for every underlying that has options. Also fills CONTRACTS
+    (nearest non-expiry-day expiry, every strike with its CE/PE instrument keys) from the same master file,
+    so the batched-quote mode needs no per-underlying API calls."""
+    uni, raw = {}, collections.defaultdict(list)
+    CONTRACTS.clear()
     try:
         for seg_file in ("NSE", "BSE"):
             url = f"https://assets.upstox.com/market-quote/instruments/exchange/{seg_file}.json.gz"
-            raw = requests.get(url, timeout=60).content
-            for ins in json.loads(gzip.GzipFile(fileobj=io.BytesIO(raw)).read()):
+            data = requests.get(url, timeout=90).content
+            for ins in json.loads(gzip.GzipFile(fileobj=io.BytesIO(data)).read()):
                 if ins.get("segment") in ("NSE_FO", "BSE_FO") and ins.get("instrument_type") in ("CE", "PE"):
                     sym, key = ins.get("underlying_symbol"), ins.get("underlying_key")
                     if not sym or not key:
@@ -178,8 +254,22 @@ def build_universe():
                     if ins.get("underlying_type") == "INDEX" and sym not in INDEX_NAMES:
                         continue
                     uni[sym] = key
+                    raw[sym].append((_expiry_date(ins.get("expiry")), ins.get("strike_price"),
+                                     ins["instrument_type"], ins.get("instrument_key")))
     except Exception as e:
         log.warning("instrument master failed (%s) -> fallback list", e)
+    today = now_ist().date()
+    for sym, items in raw.items():
+        exps = sorted({e for e, *_ in items if e and e > today})
+        if not exps:
+            continue
+        by_k = collections.defaultdict(dict)
+        for e, k, t, key in items:
+            if e == exps[0] and k and key:
+                by_k[float(k)][t] = key
+        strikes = sorted((k, v["CE"], v["PE"]) for k, v in by_k.items() if "CE" in v and "PE" in v)
+        if len(strikes) >= 2 * NEAR + 3:
+            CONTRACTS[sym] = {"expiry": exps[0].isoformat(), "strikes": strikes}
     return uni or dict(FALLBACK_UNIVERSE)
 
 _expiry_cache = {}
@@ -192,6 +282,69 @@ def nearest_expiry(key):
     exps = sorted({str(c["expiry"])[:10] for c in contracts if str(c["expiry"])[:10] > today})
     _expiry_cache[key] = (today, exps[0])
     return exps[0]
+
+# ---------------- batched market quotes (replaces the per-name option chain) ----------------
+_chunk = [QUOTE_CHUNK]
+
+def fetch_quotes(keys):
+    """Full market quotes for many instrument keys in a few calls. Returns {instrument_token: quote}."""
+    out, i = {}, 0
+    while i < len(keys):
+        part = keys[i:i + _chunk[0]]
+        try:
+            data = api_get("/market-quote/quotes", {"instrument_key": ",".join(part)})
+        except requests.HTTPError as e:
+            code = e.response.status_code if e.response is not None else 0
+            if code in (400, 414) and _chunk[0] > 40:       # URL too long -> halve and retry
+                _chunk[0] //= 2
+                log.warning("quotes request rejected (%s), chunk now %d", code, _chunk[0])
+                continue
+            raise
+        for v in (data or {}).values():
+            tok = v.get("instrument_token")
+            if tok:
+                out[tok] = v
+        i += len(part)
+    return out
+
+def _px(qd, side):
+    arr = ((qd.get("depth") or {}).get(side)) or []
+    return (arr[0].get("price") or 0) if arr else 0
+
+def side_from_quote(key, qd):
+    if not key or not qd:
+        return None
+    return {"instrument_key": key,
+            "market_data": {"ltp": qd.get("last_price") or 0, "oi": qd.get("oi") or 0,
+                            "volume": qd.get("volume") or 0, "bid_price": _px(qd, "buy"),
+                            "ask_price": _px(qd, "sell"), "ts": qd.get("timestamp")}}
+
+def window_plan(contract, S):
+    """Strikes around spot. Both legs for the inner strikes (parity needs them), only the OTM leg further out
+    (the smile only needs those) -> about 21 keys per underlying instead of 30."""
+    strikes = contract["strikes"]
+    i = min(range(len(strikes)), key=lambda j: abs(strikes[j][0] - S))
+    plan = []
+    for j in range(max(0, i - WINDOW_STRIKES), min(len(strikes), i + WINDOW_STRIKES + 1)):
+        K, ce, pe = strikes[j]
+        if abs(j - i) <= NEAR + 1:
+            plan.append((K, ce, pe))
+        elif K < S:
+            plan.append((K, None, pe))
+        else:
+            plan.append((K, ce, None))
+    return plan
+
+def rows_from_quotes(plan, quotes, S):
+    return [{"strike_price": K, "underlying_spot_price": S,
+             "call_options": side_from_quote(ce, quotes.get(ce)),
+             "put_options": side_from_quote(pe, quotes.get(pe))} for K, ce, pe in plan]
+
+def age_s(ts):
+    try:
+        return round((now_ist() - dt.datetime.fromisoformat(ts)).total_seconds(), 1)
+    except Exception:
+        return ""
 
 _rv_cache = {}
 def realised_vol(ukey):
@@ -266,7 +419,8 @@ def quote(side):
     if bid <= 0 or ask <= 0 or ask < bid:
         return None
     return {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ltp": md.get("ltp") or 0,
-            "oi": md.get("oi") or 0, "vol": md.get("volume") or 0, "key": side.get("instrument_key")}
+            "oi": md.get("oi") or 0, "vol": md.get("volume") or 0, "key": side.get("instrument_key"),
+            "ts": md.get("ts")}
 
 def implied_forward(rows, atm_idx, T, r):
     fs = []
@@ -311,6 +465,8 @@ def smile_normal(tabn, i, K, F):
 
 # ---------------- state ----------------
 open_signals, cooldown_until, liq_hot, next_due, snaps = {}, {}, {}, {}, {}
+alert_state = {"date": "", "n": 0, "last": 0.0}        # daily alert cap + spacing
+last_S = {}                                            # last spot per underlying (window centring)
 live_state = {"seen": False, "last_change": 0.0}   # has any spot price actually moved this shift?
 
 def market_live():
@@ -471,22 +627,29 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
                 continue
             fair = min(v[1] for v in hits.values())            # conservative target
             gap = (fair - ask) / ask
-            if gap >= THRESHOLD and (best is None or gap > best["gap"]):
+            spread = (q["ask"] - q["bid"]) / q["mid"]
+            agree = len(hits) >= 2
+            # "few but best": two independent signal types agree, or one type with a big gap;
+            # and the gap must clearly beat the cost of crossing the spread
+            if not (agree or gap >= STRONG_GAP) or gap < MIN_GAP_SPREAD_MULT * spread:
+                continue
+            score = gap / max(spread, 0.005) * (1.5 if agree else 1.0)
+            if gap >= THRESHOLD and (best is None or score > best["score"]):
                 types = "+".join(sorted(hits))
                 opp = opposite_leg(rows, i, cp, K, F, T, r, sigB, sigN, F_spot, prev, types)
                 if opp:
                     opp["label"] = f"{name} {K:g} {opp['cp']}"
-                best = {"gap": gap, "K": K, "cp": cp, "q": q, "fair": fair, "i": i,
+                best = {"gap": gap, "K": K, "cp": cp, "q": q, "fair": fair, "i": i, "score": score,
                         "types": types, "sigB": sigB or 0.2, "opp": opp}
     return best
 
-def scan(name, ukey):
+def process_chain(name, ukey, expiry, rows, meta=None):
+    """Analyse one underlying's rows (from the batch quotes or the legacy chain). Manages open trades,
+    updates the snapshot and returns a candidate context (not yet alerted) or None."""
+    meta = meta or {}
     r = RISK_FREE
-    expiry = nearest_expiry(ukey)
-    rows = sorted(api_get("/option/chain", {"instrument_key": ukey, "expiry_date": expiry}),
-                  key=lambda x: x["strike_price"])
     if len(rows) < 2 * NEAR + 3:
-        return
+        return None
     S = rows[0]["underlying_spot_price"]
     T = years_to_expiry(expiry)
     atm_idx = min(range(len(rows)), key=lambda i: abs(rows[i]["strike_price"] - S))
@@ -507,10 +670,10 @@ def scan(name, ukey):
     lo, hi = max(0, atm_idx - SMILE_WINDOW), min(len(rows), atm_idx + SMILE_WINDOW + 1)
     tab, tabn = smile_tables(rows, F, T, r, lo, hi)
 
-    # Poon-Granger regime check: chain ATM IV vs realised vol
+    # Poon-Granger regime check (only for liquid names: one extra history call per name per day)
     K_atm = rows[atm_idx]["strike_price"]
     sig_atm = loo_fit(tab, -1, math.log(K_atm / F)) if len(tab) >= MIN_SMILE_POINTS else None
-    rv = realised_vol(ukey)
+    rv = realised_vol(ukey) if (liq_hot.get(name) and sig_atm) else None
     ratio = (sig_atm / rv) if (sig_atm and rv) else None
     regime_ok = ratio is None or RV_MIN_RATIO <= ratio <= RV_MAX_RATIO
 
@@ -525,7 +688,6 @@ def scan(name, ukey):
     if market_live() and len(open_signals) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
         best = find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes)
 
-    # snapshot for the next scan (market IV of ATM+/-NEAR options, spot, basis, volume)
     iv_now, vol_now = {}, {}
     for i in range(max(0, atm_idx - NEAR), min(len(rows), atm_idx + NEAR + 1)):
         for cp, side in (("CE", rows[i].get("call_options")), ("PE", rows[i].get("put_options"))):
@@ -537,11 +699,48 @@ def scan(name, ukey):
                 vol_now[q["key"]] = q["vol"]
     snaps[name] = {"t": time.time(), "S": S, "basis": F / S, "iv": iv_now,
                    "vol": vol_now, "expiry": expiry}
-
     if not best:
-        return
+        return None
+    return {"name": name, "ukey": ukey, "best": best, "S": S, "F": F, "T": T, "r": r,
+            "expiry": expiry, "ratio": ratio, "meta": meta}
+
+def emit_signal(ctx):
+    """Caps -> live confirmation -> open the trade -> record -> Telegram BUY alert."""
+    best, name, S, F, T, r = ctx["best"], ctx["name"], ctx["S"], ctx["F"], ctx["T"], ctx["r"]
     q, K, cp, fair = best["q"], best["K"], best["cp"], best["fair"]
-    entry = q["ask"]
+    today = now_ist().date().isoformat()
+    if alert_state["date"] != today:
+        alert_state.update(date=today, n=0, last=0.0)
+    if alert_state["n"] >= MAX_ALERTS_PER_DAY:
+        log.info("skip %s %s: daily alert cap reached", name, K)
+        return False
+    if time.time() - alert_state["last"] < MIN_ALERT_GAP_SEC:
+        return False
+
+    entry, chain_ask, spot_age = q["ask"], q["ask"], ctx["meta"].get("spot_age", "")
+    gap = best["gap"]
+    if CONFIRM:       # re-quote the option and the underlying together right before alerting
+        try:
+            lq = fetch_quotes([q["key"], ctx["ukey"]])
+            oq, uq = lq.get(q["key"]), lq.get(ctx["ukey"])
+            live_ask, S_live = _px(oq or {}, "sell"), (uq or {}).get("last_price")
+            if not live_ask or not S_live:
+                raise ValueError("no live quote")
+            iv_ref = iv76(chain_ask, F, K, T, r, cp) or best["sigB"]
+            F_live = F * S_live / S
+            fair = fair + black76(F_live, K, T, r, iv_ref, cp) - black76(F, K, T, r, iv_ref, cp)
+            gap = (fair - live_ask) / live_ask
+            entry = live_ask
+            spot_age = age_s((uq or {}).get("timestamp"))
+        except Exception as e:
+            log.info("skip %s %s %s: not confirmed (%s)", name, K, cp, e)
+            cooldown_until[q["key"]] = time.time() + 60
+            return False
+        if gap < THRESHOLD * 0.85:
+            log.info("skip %s %s %s: gap vanished on re-quote (%.1f%%)", name, K, cp, gap * 100)
+            cooldown_until[q["key"]] = time.time() + 60
+            return False
+
     target = tick_down(fair)
     sl = tick_down(entry - SL_FRACTION * (fair - entry))      # internal; announced only when hit
     entry_iv = iv76(entry, F, K, T, r, cp) or 0
@@ -550,15 +749,72 @@ def scan(name, ukey):
     open_signals[q["key"]] = {"name": name, "label": label, "K": K, "cp": cp, "entry": entry,
                               "fair0": fair, "target": target, "t0": time.time(),
                               "types": best["types"], "entry_iv": entry_iv, "opp": opp}
+    ratio = ctx["ratio"]
     record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry,
-           fair=round(fair, 2), target=target, sl=sl, gap_pct=round(best["gap"] * 100, 2),
-           spot=S, fwd=round(F, 2), iv_rv=round(ratio, 2) if ratio else "")
+           fair=round(fair, 2), target=target, sl=sl, gap_pct=round(gap * 100, 2),
+           spot=S, fwd=round(F, 2), iv_rv=round(ratio, 2) if ratio else "",
+           quote_age_s=age_s(q.get("ts")), spot_age_s=spot_age,
+           fetch_ms=ctx["meta"].get("fetch_ms", ""), chain_ask=chain_ask)
     if opp:
         record("SHADOW_OPEN", symbol=name, label=opp["label"], pair=label, strike=K, cp=opp["cp"],
                types=best["types"], entry=opp["entry"], fair=opp["fair"], target=opp["fair"],
                sl=opp["sl"] if opp["armed"] else "", spot=S, fwd=round(F, 2))
     telegram(f"BUY {label} at {entry:.2f}\nTarget {target:.2f} , SL next alert")
-    log.info("signal %s %s entry %.2f fair %.2f gap %.1f%%", label, best["types"], entry, fair, best["gap"] * 100)
+    alert_state["n"] += 1
+    alert_state["last"] = time.time()
+    log.info("signal %s %s entry %.2f fair %.2f gap %.1f%% score %.0f", label, best["types"], entry, fair,
+             gap * 100, best["score"])
+    return True
+
+def scan(name, ukey):
+    """Legacy per-name option-chain path (DATA_MODE=chain, and the unit tests)."""
+    expiry = nearest_expiry(ukey)
+    rows = sorted(api_get("/option/chain", {"instrument_key": ukey, "expiry_date": expiry}),
+                  key=lambda x: x["strike_price"])
+    ctx = process_chain(name, ukey, expiry, rows)
+    if ctx:
+        emit_signal(ctx)
+
+def run_cycle(universe, cycle_no):
+    """One pass in quotes mode: a handful of batched calls cover every due underlying
+    (~21 keys each), instead of one option-chain call per name."""
+    has_open = {s["name"] for s in open_signals.values()}
+    due = [n for n in universe if n in CONTRACTS and
+           (n in INDEX_NAMES or n in has_open or liq_hot.get(n, True) or cycle_no % COLD_EVERY == 0)]
+    need = [n for n in due if n not in last_S]
+    if need:                                   # first pass only: spots to centre the strike windows
+        spots = fetch_quotes([universe[n] for n in need])
+        for n in need:
+            px = (spots.get(universe[n]) or {}).get("last_price")
+            if px:
+                last_S[n] = px
+    plan, keys = {}, []
+    for n in due:
+        if n not in last_S:
+            continue
+        plan[n] = window_plan(CONTRACTS[n], last_S[n])
+        keys.append(universe[n])
+        keys += [k for _, c, p in plan[n] for k in (c, p) if k]
+    if not keys:
+        return 0
+    t0 = time.time()
+    quotes = fetch_quotes(keys)
+    fetch_ms = int((time.time() - t0) * 1000)
+    cands = []
+    for n in plan:
+        uq = quotes.get(universe[n])
+        S = (uq or {}).get("last_price")
+        if not S:
+            continue
+        last_S[n] = S
+        rows = rows_from_quotes(plan[n], quotes, S)
+        ctx = process_chain(n, universe[n], CONTRACTS[n]["expiry"], rows,
+                            {"spot_age": age_s(uq.get("timestamp")), "fetch_ms": fetch_ms})
+        if ctx:
+            cands.append(ctx)
+    for ctx in sorted(cands, key=lambda c: c["best"]["score"], reverse=True):   # best first, caps apply
+        emit_signal(ctx)
+    return len(plan)
 
 def interval_for(name):
     if any(s["name"] == name for s in open_signals.values()):
@@ -573,7 +829,7 @@ def save_state():
         with open(STATE_FILE, "w") as f:
             json.dump({"saved": time.time(), "date": now_ist().date().isoformat(),
                        "open": open_signals, "cooldown": cooldown_until, "snaps": snaps,
-                       "rv": _rv_cache, "expiry": _expiry_cache}, f)
+                       "rv": _rv_cache, "expiry": _expiry_cache, "alerts": alert_state}, f)
     except Exception as e:
         log.warning("save_state: %s", e)
 
@@ -588,6 +844,7 @@ def load_state():
     open_signals.update(d.get("open", {}))
     cooldown_until.update(d.get("cooldown", {}))
     snaps.update(d.get("snaps", {}))
+    alert_state.update(d.get("alerts", {}))
     _rv_cache.update({k: tuple(v) for k, v in d.get("rv", {}).items()})
     _expiry_cache.update({k: tuple(v) for k, v in d.get("expiry", {}).items()})
     return True
@@ -609,18 +866,31 @@ def daily_summary():
 def run_session():
     started = time.time()
     universe = build_universe()
+    watch = os.environ.get("WATCHLIST")
+    if watch:
+        keep = {w.strip().upper() for w in watch.split(",")} | INDEX_NAMES
+        universe = {n: k for n, k in universe.items() if n in keep}
+    mode = "quotes" if (DATA_MODE == "quotes" and CONTRACTS) else "chain"
+    if DATA_MODE == "quotes" and mode == "chain":
+        log.warning("no option contracts loaded from the instrument master -> falling back to chain mode")
+    if mode == "chain" and len(universe) > MAX_CHAIN_NAMES:
+        keep = [n for n in universe if n in INDEX_NAMES] + [n for n in universe if n not in INDEX_NAMES]
+        universe = {n: universe[n] for n in keep[:MAX_CHAIN_NAMES]}
+    if mode == "quotes":
+        log.info("quotes mode: %d of %d underlyings have option contracts", sum(n in CONTRACTS for n in universe), len(universe))
     for n in universe:
         next_due[n] = 0
     stats["BUY"] = stats["EXIT"] = 0
     live_state.update({"seen": False, "last_change": 0.0})
     restored = load_state()
     if not restored:
-        ops(f"Gap scanner started: {len(universe)} underlyings, window {SESSION_START}-{SESSION_END} IST"
-                 + (" [DRY RUN]" if DRY_RUN else ""))
-    min_gap = 60.0 / MAX_CALLS_PER_MIN
-    last_call = 0.0
+        ops(f"Gap scanner started: {len(universe)} underlyings ({mode} mode), window {SESSION_START}-{SESSION_END} IST"
+            + (" [DRY RUN]" if DRY_RUN else ""))
     by_runtime = False
     warned_frozen = False
+    last_rl_msg = 0.0
+    last_beat = time.time()
+    cycle = 0
     try:
         while True:
             if MAX_RUNTIME_MIN and (time.time() - started) / 60 >= MAX_RUNTIME_MIN:
@@ -634,23 +904,36 @@ def run_session():
             if not warned_frozen and time.time() - started > 900 and not market_live():
                 warned_frozen = True
                 ops("No live price movement detected for 15 min (holiday or closed session?). "
-                         "Alerts are paused until prices move.")
-            now = time.time()
-            due = sorted((n for n in universe if next_due[n] <= now), key=lambda n: next_due[n])
-            if not due:
-                time.sleep(0.5)
-                continue
-            name = due[0]
-            time.sleep(max(0.0, min_gap - (time.time() - last_call)))
-            last_call = time.time()
+                    "Alerts are paused until prices move.")
+            t0 = time.time()
             try:
-                scan(name, universe[name])
+                if mode == "quotes":
+                    run_cycle(universe, cycle)
+                else:
+                    now = time.time()
+                    due = sorted((n for n in universe if next_due[n] <= now), key=lambda n: next_due[n])
+                    if due:
+                        scan(due[0], universe[due[0]])
+                        next_due[due[0]] = time.time() + interval_for(due[0])
+                    else:
+                        time.sleep(0.5)
             except TokenError:
                 telegram("Upstox token invalid or expired. Update UPSTOX_ACCESS_TOKEN and restart.")
                 sys.exit(2)
+            except RateLimited as e:
+                log.warning("429 from Upstox, pausing %.0fs (calls in last 30 min: %d)", e.retry_after, limiter.used())
+                if time.time() - last_rl_msg > 600:
+                    last_rl_msg = time.time()
+                    ops("Upstox rate limit hit; scanner is slowing down automatically.")
             except Exception as e:
-                log.warning("%s: %s", name, e)
-            next_due[name] = time.time() + interval_for(name)
+                log.warning("cycle error: %s", e)
+            cycle += 1
+            if time.time() - last_beat > 300:
+                last_beat = time.time()
+                log.info("heartbeat: cycle %d, %d underlyings, API calls last 30 min %d/%d, open %d, alerts today %d",
+                         cycle, len(universe), limiter.used(), LIMIT_PER_30MIN, len(open_signals), alert_state["n"])
+            if mode == "quotes":
+                time.sleep(max(0.5, CYCLE_SEC - (time.time() - t0)))
     finally:
         save_state()
         carry = by_runtime and not session_over()
