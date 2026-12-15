@@ -20,7 +20,8 @@ TARGET HIT: EXIT NIFTY 24050 CE at 175.60
 ## Exit rules (checked on every poll, first one hit wins)
 | exit | alert | rule |
 |---|---|---|
-| target | TARGET HIT | bid >= target (fair value), or the ask has caught up with re-priced fair (gap closed) |
+| target | TARGET HIT | bid >= target (the lowest fair value among the triggered models) |
+| gap closed | GAP CLOSED / SL ALERT | the ask has caught up with re-priced fair value: GAP CLOSED if the bid is at or above your entry, otherwise SL ALERT |
 | price/time SL | SL ALERT | bid <= entry - 0.5 x expected gain, and that stop rises to entry over 120 s; hard time stop at 120 s |
 | formula SL | SL ALERT | re-priced fair value (live smile) falls below your entry price: the edge is gone |
 | IV SL | SL ALERT | the option's bid IV falls 10% (relative) below its entry IV |
@@ -32,30 +33,35 @@ falls to fair (the gap closed through the PE, not through your CE) or rises to i
 Both legs are written to the CSV so you can compare them afterwards.
 
 ## Data feed and Upstox rate limits
-Upstox allows 50 calls/s, 500/min and **2,000 per 30 minutes** per API. The first version called the option chain
-once per name (about 240 calls/min), burned the 30-minute budget in ~8 minutes, and then got `429 Too Many
-Requests` on almost every call (10,121 of 10,158 log lines in the first live log). Alerts were late and the
-"stale quote" checks compared snapshots that were minutes apart.
+The first version called the option chain once per name and hit `429` on almost every call. The second version
+(batched quotes) still hit it about every 30 minutes (12:59, 13:29, 13:58 in the screenshots): the quotes API is
+reported by Upstox staff as **1,000 calls per 30 minutes** (the docs page says 2,000), and 36 calls/min is ~1,080.
 
 Now (`DATA_MODE=quotes`):
-* The instrument master gives every strike's instrument key, so **one batched Full Market Quotes request covers
-  ~14 underlyings** (about 21 keys each, 300 keys per request). All liquid names are refreshed every ~10 s with
-  about 6 calls per cycle (~36/min, ~1,100 per 30 min). Illiquid names are refreshed every 6th cycle.
-* A sliding-window **rate limiter** keeps calls under 8/s, 300/min and 1,700 per 30 min, and a 429 triggers an
-  automatic back-off instead of hammering the API.
-* Quotes carry a timestamp, so each alert is recorded with `quote_age_s` and `spot_age_s` (data staleness) and
-  `fetch_ms` (how long the batch took). Check these columns first if an alert ever looks late.
-* `DATA_MODE=chain` keeps the old per-name option-chain path (limited to 40 names).
+* The instrument master gives every strike's instrument key, so one request covers ~14 underlyings
+  (~21 keys each, 300 keys per request).
+* Only the **60 most liquid names** (ranked by ATM top-of-book size in lots) plus NIFTY / BANKNIFTY / SENSEX and
+  names with an open trade are polled every cycle; everything else every 30th cycle. That is ~5 calls per cycle.
+* The limiter allows **5/s, 150/min, 800 per 30 min** and the loop paces itself: a cycle never repeats faster than
+  `calls_in_cycle x 1800 / 800` seconds, so the budget cannot be exhausted. The limiter's window is saved with the
+  state, so a shift handover does not reset the count. If a 429 still happens: >= 20 s back-off, one notice per 30 min.
+* Every alert is recorded with `quote_age_s`, `spot_age_s`, `fetch_ms` and `chain_ask`.
 
-## Fewer, better alerts
-An alert now needs all of:
-1. gap >= 7% **and** (two independent signal types agree **or** one type shows >= 10%);
-2. gap >= 3x the option's bid-ask spread, spread <= 3%, premium >= Rs 6, open interest >= 1,000;
-3. a **live re-quote** of the option and the underlying just before sending: the gap must still be >= ~6% at the
-   live ask, otherwise nothing is sent (and the alert shows the live ask, not the snapshot ask);
-4. at most 8 alerts per day (`MAX_ALERTS_PER_DAY`), at least 45 s apart, best score first when several appear in
-   the same cycle.
-Knobs: `STRONG_GAP`, `THRESHOLD`, `MAX_ALERTS_PER_DAY`, `CONFIRM` in `scanner.yml`. Loosen them if you get none.
+## Alert filters ("good volume and liquidity")
+There is **no price filter**. A BUY alert needs all of:
+1. gap >= 7% **and** (two signal types agree **or** one type shows >= 10%), and gap >= 3x the bid-ask spread;
+2. **best bid AND best ask each show >= 3 lots** (`MIN_LOTS`, lot size from the instrument master; unknown lot size
+   = no alert), spread <= 3%, open interest >= 1,000;
+3. **entry sanity:** the option's last traded price must be within 4% of its bid/ask (`LTP_BAND`) and the quote and
+   spot timestamps must be < 20 s old. An ask far below the last trade is an orphan order: that was the "alert is
+   already at the target price" problem;
+4. a **live re-quote** of option + spot just before sending: the gap must still hold at the live ask;
+5. at most 8 alerts/day, >= 45 s apart, best score first.
+
+Exit prices are only used when the bid shows >= 1 lot. Exit labels are honest now:
+`TARGET HIT` only when the bid reached the target; `GAP CLOSED` when the market caught up with fair value at a
+profit; `SL ALERT ... gap closed without profit` when it closed below your entry (before, these were all printed
+as TARGET HIT, e.g. "TIINDIA 2100 PE bought 31.75, TARGET HIT at 31.55").
 
 ## Signals (see `gap_scanner/scanner.py` header)
 SMILE (Black-76 and Bachelier both agree, leave-one-out smile) · STALE (option did not follow a spot move) ·
