@@ -53,6 +53,11 @@ jobs:
           SESSION_START: "09:15"
           SESSION_END: "15:15"
           MARKET_DAYS: "0,1,2,3,4,5"
+          DATA_MODE: "quotes"        # batched market quotes (chain = old one-call-per-name mode)
+          CYCLE_SEC: "10"            # one pass over all liquid names every ~10 s
+          CONFIRM: "1"               # re-quote option + spot right before every alert
+          MAX_ALERTS_PER_DAY: "8"
+          STRONG_GAP: "0.10"         # one signal type alone must show >= 10%; otherwise two types must agree
           OPS_MESSAGES: "1"          # 0 = only BUY and SL alerts (no start / day-summary notices)
         run: python -u -m gap_scanner.scanner
 
