@@ -43,8 +43,11 @@ MIN_SMILE_POINTS = 4
 RISK_FREE = 0.065
 
 MAX_SPREAD_PCT = 0.03       # (ask-bid)/mid must be <= 3%
-MIN_PREMIUM = 6.0
 MIN_OI = 1000
+MIN_LOTS = float(os.environ.get("MIN_LOTS", "3"))          # best bid AND best ask must each show >= 3 lots
+EXIT_MIN_LOTS = 1                                          # an exit price needs >= 1 lot behind it
+LTP_BAND = float(os.environ.get("LTP_BAND", "0.04"))       # last trade must sit within 4% of the bid/ask
+MAX_QUOTE_AGE_SEC = float(os.environ.get("MAX_QUOTE_AGE_SEC", "20"))
 SMILE_MAX_SPREAD = 0.15
 
 # stale-quote (spot-move) signal
@@ -70,12 +73,13 @@ TICK = 0.05
 # ---- data feed + Upstox rate limits (official: 50/s, 500/min, 2000 per 30 min per API) ----
 DATA_MODE = os.environ.get("DATA_MODE", "quotes")          # quotes = batched market quotes | chain = legacy
 CYCLE_SEC = float(os.environ.get("CYCLE_SEC", "10"))       # one full pass over all hot names
-COLD_EVERY = 6                                             # illiquid names are refreshed every 6th cycle
+COLD_EVERY = 30                                            # illiquid names are refreshed every 30th cycle
+MAX_HOT = int(os.environ.get("MAX_HOT", "60"))               # only the 60 most liquid names are polled every cycle
 WINDOW_STRIKES = SMILE_WINDOW + 1
 QUOTE_CHUNK = int(os.environ.get("QUOTE_CHUNK", "300"))    # instrument keys per quotes request
-LIMIT_PER_SEC = int(os.environ.get("LIMIT_PER_SEC", "8"))
-LIMIT_PER_MIN = int(os.environ.get("LIMIT_PER_MIN", "300"))
-LIMIT_PER_30MIN = int(os.environ.get("LIMIT_PER_30MIN", "1700"))   # official limit 2000, keep headroom
+LIMIT_PER_SEC = int(os.environ.get("LIMIT_PER_SEC", "5"))
+LIMIT_PER_MIN = int(os.environ.get("LIMIT_PER_MIN", "150"))
+LIMIT_PER_30MIN = int(os.environ.get("LIMIT_PER_30MIN", "800"))    # quotes API is reported at 1000 / 30 min; stay well under
 
 # ---- "few but best" alert quality ----
 STRONG_GAP = float(os.environ.get("STRONG_GAP", "0.10"))   # one signal type alone needs >= 10% gap ...
@@ -153,6 +157,7 @@ class RateLimiter:
         self.limits = [(1.0, per_sec), (60.0, per_min), (1800.0, per_30)]
         self.calls = collections.deque()
         self.blocked_until = 0.0
+        self.total = 0
 
     def acquire(self):
         while True:
@@ -166,6 +171,7 @@ class RateLimiter:
                     wait = max(wait, recent[-lim] + win - now)
             if wait <= 0:
                 self.calls.append(now)
+                self.total += 1
                 return
             time.sleep(min(wait, 5.0))
 
@@ -226,6 +232,7 @@ def years_to_expiry(expiry):
     exp = dt.datetime.fromisoformat(expiry[:10]).replace(hour=15, minute=30, tzinfo=IST)
     return max((exp - now_ist()).total_seconds(), 60) / (365 * 24 * 3600)
 
+LOT_SIZE = {}    # underlying -> lot size (units per lot)
 CONTRACTS = {}   # name -> {"expiry": "YYYY-MM-DD", "strikes": [(K, ce_key, pe_key), ...]}
 
 def _expiry_date(v):
@@ -242,6 +249,7 @@ def build_universe():
     so the batched-quote mode needs no per-underlying API calls."""
     uni, raw = {}, collections.defaultdict(list)
     CONTRACTS.clear()
+    LOT_SIZE.clear()
     try:
         for seg_file in ("NSE", "BSE"):
             url = f"https://assets.upstox.com/market-quote/instruments/exchange/{seg_file}.json.gz"
@@ -256,6 +264,8 @@ def build_universe():
                     uni[sym] = key
                     raw[sym].append((_expiry_date(ins.get("expiry")), ins.get("strike_price"),
                                      ins["instrument_type"], ins.get("instrument_key")))
+                    if ins.get("lot_size"):
+                        LOT_SIZE[sym] = int(ins["lot_size"])
     except Exception as e:
         log.warning("instrument master failed (%s) -> fallback list", e)
     today = now_ist().date()
@@ -279,6 +289,9 @@ def nearest_expiry(key):
     if hit and hit[0] == today:
         return hit[1]
     contracts = api_get("/option/contract", {"instrument_key": key})
+    for c in contracts:
+        if c.get("lot_size") and c.get("underlying_symbol"):
+            LOT_SIZE[c["underlying_symbol"]] = int(c["lot_size"])
     exps = sorted({str(c["expiry"])[:10] for c in contracts if str(c["expiry"])[:10] > today})
     _expiry_cache[key] = (today, exps[0])
     return exps[0]
@@ -311,13 +324,18 @@ def _px(qd, side):
     arr = ((qd.get("depth") or {}).get(side)) or []
     return (arr[0].get("price") or 0) if arr else 0
 
+def _qty(qd, side):
+    arr = ((qd.get("depth") or {}).get(side)) or []
+    return (arr[0].get("quantity") or 0) if arr else 0
+
 def side_from_quote(key, qd):
     if not key or not qd:
         return None
     return {"instrument_key": key,
             "market_data": {"ltp": qd.get("last_price") or 0, "oi": qd.get("oi") or 0,
                             "volume": qd.get("volume") or 0, "bid_price": _px(qd, "buy"),
-                            "ask_price": _px(qd, "sell"), "ts": qd.get("timestamp")}}
+                            "ask_price": _px(qd, "sell"), "ts": qd.get("timestamp"),
+                            "bid_qty": _qty(qd, "buy"), "ask_qty": _qty(qd, "sell")}}
 
 def window_plan(contract, S):
     """Strikes around spot. Both legs for the inner strikes (parity needs them), only the OTM leg further out
@@ -339,6 +357,24 @@ def rows_from_quotes(plan, quotes, S):
     return [{"strike_price": K, "underlying_spot_price": S,
              "call_options": side_from_quote(ce, quotes.get(ce)),
              "put_options": side_from_quote(pe, quotes.get(pe))} for K, ce, pe in plan]
+
+def size_ok(name, q, lots=None):
+    """Best bid AND best ask must each show >= MIN_LOTS lots (fail closed when the lot size is unknown)."""
+    lot = LOT_SIZE.get(name)
+    if not lot:
+        return False
+    need = (MIN_LOTS if lots is None else lots) * lot
+    return q.get("bid_qty", 0) >= need and q.get("ask_qty", 0) >= need
+
+def ltp_ok(q):
+    """Entry sanity: the last trade must be close to the quote. An ask far below the last trade (or a bid far
+    above it) is an orphan / stale order, not a price you can actually get."""
+    l = q.get("ltp") or 0
+    return l > 0 and q["bid"] * (1 - LTP_BAND) <= l <= q["ask"] * (1 + LTP_BAND)
+
+def fresh_ok(q):
+    a = age_s(q.get("ts"))
+    return a == "" or a <= MAX_QUOTE_AGE_SEC
 
 def age_s(ts):
     try:
@@ -420,7 +456,7 @@ def quote(side):
         return None
     return {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ltp": md.get("ltp") or 0,
             "oi": md.get("oi") or 0, "vol": md.get("volume") or 0, "key": side.get("instrument_key"),
-            "ts": md.get("ts")}
+            "ts": md.get("ts"), "bid_qty": md.get("bid_qty") or 0, "ask_qty": md.get("ask_qty") or 0}
 
 def implied_forward(rows, atm_idx, T, r):
     fs = []
@@ -465,6 +501,7 @@ def smile_normal(tabn, i, K, F):
 
 # ---------------- state ----------------
 open_signals, cooldown_until, liq_hot, next_due, snaps = {}, {}, {}, {}, {}
+liq_score = {}                                         # ATM top-of-book depth in lots (liquidity rank)
 alert_state = {"date": "", "n": 0, "last": 0.0}        # daily alert cap + spacing
 last_S = {}                                            # last spot per underlying (window centring)
 live_state = {"seen": False, "last_change": 0.0}   # has any spot price actually moved this shift?
@@ -488,7 +525,9 @@ def evaluate_exit(s, q, opp_q, live_iv, live_fair, held):
     if held < GAP_CLOSED_MIN_SEC:
         return None
     if live_fair and ask >= 0.98 * live_fair:
-        return "TARGET HIT", "GAP CLOSED", "gap closed"
+        if bid >= s["entry"]:
+            return "GAP CLOSED", "GAP CLOSED", "gap closed"
+        return "SL", "SL gap closed", "gap closed without profit"
     if live_fair and live_fair < s["entry"]:
         return "SL", "SL formula", f"formula: fair {live_fair:.2f} fell below entry {s['entry']:.2f}"
     if live_iv and s.get("entry_iv") and live_iv <= s["entry_iv"] * (1 - IV_SL_DROP):
@@ -506,6 +545,8 @@ def close_signal(key, s, name, res, bid, opp_q, held):
     if verb == "SL":
         telegram(f"SL ALERT: EXIT {s['label']} at {bid:.2f}\nReason: {detail}" if bid
                  else f"SL ALERT: EXIT {s['label']} at market\nReason: {detail}")
+    elif verb == "GAP CLOSED":
+        telegram(f"GAP CLOSED: EXIT {s['label']} at {bid:.2f}")
     else:
         telegram(f"TARGET HIT: EXIT {s['label']} at {bid:.2f}")
     pnl = (bid - s["entry"]) / s["entry"] * 100 if bid else ""
@@ -532,6 +573,9 @@ def manage_open(name, rows, F, T, r, tab, quotes):
             if held >= TIME_STOP_SEC:
                 close_signal(key, s, name, ("SL", "SL time stop", "no quote after time stop"), None, opp_q, held)
             continue
+        lot = LOT_SIZE.get(name)
+        if lot and q.get("bid_qty", 0) < EXIT_MIN_LOTS * lot and held < TIME_STOP_SEC:
+            continue          # bid is a thin / orphan order: not an exit price you could really get
         live_fair = None
         idx = next((i for i, rw in enumerate(rows) if rw["strike_price"] == s["K"]), None)
         if idx is not None:
@@ -594,8 +638,8 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
         for cp, side in (("CE", rows[i].get("call_options")), ("PE", rows[i].get("put_options"))):
             q = quote(side)
             if (not q or q["key"] in open_signals or cooldown_until.get(q["key"], 0) > time.time()
-                    or q["mid"] < MIN_PREMIUM or q["oi"] < MIN_OI
-                    or (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT):
+                    or q["oi"] < MIN_OI or (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT
+                    or not size_ok(name, q) or not ltp_ok(q) or not fresh_ok(q)):
                 continue
             ask = q["ask"]
             hits = {}   # type -> (gap, fair)
@@ -664,7 +708,10 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     c0, p0 = quote(rows[atm_idx].get("call_options")), quote(rows[atm_idx].get("put_options"))
     liq_hot[name] = bool(c0 and p0 and
                          max((c0["ask"] - c0["bid"]) / c0["mid"], (p0["ask"] - p0["bid"]) / p0["mid"]) <= MAX_SPREAD_PCT
-                         and min(c0["oi"], p0["oi"]) >= MIN_OI)
+                         and min(c0["oi"], p0["oi"]) >= MIN_OI
+                         and size_ok(name, c0) and size_ok(name, p0))
+    lot = LOT_SIZE.get(name) or 0
+    liq_score[name] = (min(c0["bid_qty"], c0["ask_qty"], p0["bid_qty"], p0["ask_qty"]) / lot) if (c0 and p0 and lot) else 0.0
 
     F = implied_forward(rows, atm_idx, T, r) or S * math.exp(r * T)
     lo, hi = max(0, atm_idx - SMILE_WINDOW), min(len(rows), atm_idx + SMILE_WINDOW + 1)
@@ -685,7 +732,9 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     if prev and S != prev["S"]:
         live_state["seen"], live_state["last_change"] = True, time.time()
     best = None
-    if market_live() and len(open_signals) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
+    sa = meta.get("spot_age", "")
+    spot_fresh = sa == "" or sa <= MAX_QUOTE_AGE_SEC
+    if market_live() and spot_fresh and len(open_signals) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
         best = find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes)
 
     iv_now, vol_now = {}, {}
@@ -775,12 +824,20 @@ def scan(name, ukey):
     if ctx:
         emit_signal(ctx)
 
+def select_due(universe, cycle_no):
+    """Indices + open trades + the MAX_HOT most liquid names every cycle; everything else every COLD_EVERY-th."""
+    has_open = {s["name"] for s in open_signals.values()}
+    names = [n for n in universe if n in CONTRACTS]
+    must = [n for n in names if n in INDEX_NAMES or n in has_open]
+    hot = sorted((n for n in names if n not in must and liq_hot.get(n, True)),
+                 key=lambda n: liq_score.get(n, 1e9), reverse=True)[:MAX_HOT]    # unknown names first
+    cold = [n for n in names if n not in must and n not in hot]
+    return must + hot + (cold if cycle_no % COLD_EVERY == 0 else [])
+
 def run_cycle(universe, cycle_no):
     """One pass in quotes mode: a handful of batched calls cover every due underlying
     (~21 keys each), instead of one option-chain call per name."""
-    has_open = {s["name"] for s in open_signals.values()}
-    due = [n for n in universe if n in CONTRACTS and
-           (n in INDEX_NAMES or n in has_open or liq_hot.get(n, True) or cycle_no % COLD_EVERY == 0)]
+    due = select_due(universe, cycle_no)
     need = [n for n in due if n not in last_S]
     if need:                                   # first pass only: spots to centre the strike windows
         spots = fetch_quotes([universe[n] for n in need])
@@ -829,7 +886,9 @@ def save_state():
         with open(STATE_FILE, "w") as f:
             json.dump({"saved": time.time(), "date": now_ist().date().isoformat(),
                        "open": open_signals, "cooldown": cooldown_until, "snaps": snaps,
-                       "rv": _rv_cache, "expiry": _expiry_cache, "alerts": alert_state}, f)
+                       "rv": _rv_cache, "expiry": _expiry_cache, "alerts": alert_state,
+                       "calls": [t for t in limiter.calls if t > time.time() - 1800],
+                       "liq": liq_hot, "score": liq_score, "last_S": last_S}, f)
     except Exception as e:
         log.warning("save_state: %s", e)
 
@@ -845,6 +904,8 @@ def load_state():
     cooldown_until.update(d.get("cooldown", {}))
     snaps.update(d.get("snaps", {}))
     alert_state.update(d.get("alerts", {}))
+    limiter.calls.extend(d.get("calls", []))        # the 30-minute window does not reset at a shift change
+    liq_hot.update(d.get("liq", {})); liq_score.update(d.get("score", {})); last_S.update(d.get("last_S", {}))
     _rv_cache.update({k: tuple(v) for k, v in d.get("rv", {}).items()})
     _expiry_cache.update({k: tuple(v) for k, v in d.get("expiry", {}).items()})
     return True
@@ -876,6 +937,11 @@ def run_session():
     if mode == "chain" and len(universe) > MAX_CHAIN_NAMES:
         keep = [n for n in universe if n in INDEX_NAMES] + [n for n in universe if n not in INDEX_NAMES]
         universe = {n: universe[n] for n in keep[:MAX_CHAIN_NAMES]}
+    missing = [n for n in universe if n not in LOT_SIZE]
+    if missing:
+        log.warning("lot size unknown for %d underlyings (they cannot pass the %g-lot filter)", len(missing), MIN_LOTS)
+        if len(missing) == len(universe):
+            ops("WARNING: lot sizes could not be read from the instrument master, so the size filter blocks every alert.")
     if mode == "quotes":
         log.info("quotes mode: %d of %d underlyings have option contracts", sum(n in CONTRACTS for n in universe), len(universe))
     for n in universe:
@@ -906,6 +972,7 @@ def run_session():
                 ops("No live price movement detected for 15 min (holiday or closed session?). "
                     "Alerts are paused until prices move.")
             t0 = time.time()
+            calls0 = limiter.total
             try:
                 if mode == "quotes":
                     run_cycle(universe, cycle)
@@ -922,7 +989,7 @@ def run_session():
                 sys.exit(2)
             except RateLimited as e:
                 log.warning("429 from Upstox, pausing %.0fs (calls in last 30 min: %d)", e.retry_after, limiter.used())
-                if time.time() - last_rl_msg > 600:
+                if time.time() - last_rl_msg > 1800:
                     last_rl_msg = time.time()
                     ops("Upstox rate limit hit; scanner is slowing down automatically.")
             except Exception as e:
@@ -933,7 +1000,9 @@ def run_session():
                 log.info("heartbeat: cycle %d, %d underlyings, API calls last 30 min %d/%d, open %d, alerts today %d",
                          cycle, len(universe), limiter.used(), LIMIT_PER_30MIN, len(open_signals), alert_state["n"])
             if mode == "quotes":
-                time.sleep(max(0.5, CYCLE_SEC - (time.time() - t0)))
+                # pace so that the calls used by this cycle, repeated for 30 minutes, stay inside the budget
+                min_cycle = (limiter.total - calls0) * 1800.0 / LIMIT_PER_30MIN
+                time.sleep(max(0.5, max(CYCLE_SEC, min_cycle) - (time.time() - t0)))
     finally:
         save_state()
         carry = by_runtime and not session_over()
