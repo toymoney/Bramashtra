@@ -31,6 +31,32 @@ fair value, SL. It is "armed" only if it was >2% above its fair at signal time (
 falls to fair (the gap closed through the PE, not through your CE) or rises to its SL, your BUY gets an exit alert.
 Both legs are written to the CSV so you can compare them afterwards.
 
+## Data feed and Upstox rate limits
+Upstox allows 50 calls/s, 500/min and **2,000 per 30 minutes** per API. The first version called the option chain
+once per name (about 240 calls/min), burned the 30-minute budget in ~8 minutes, and then got `429 Too Many
+Requests` on almost every call (10,121 of 10,158 log lines in the first live log). Alerts were late and the
+"stale quote" checks compared snapshots that were minutes apart.
+
+Now (`DATA_MODE=quotes`):
+* The instrument master gives every strike's instrument key, so **one batched Full Market Quotes request covers
+  ~14 underlyings** (about 21 keys each, 300 keys per request). All liquid names are refreshed every ~10 s with
+  about 6 calls per cycle (~36/min, ~1,100 per 30 min). Illiquid names are refreshed every 6th cycle.
+* A sliding-window **rate limiter** keeps calls under 8/s, 300/min and 1,700 per 30 min, and a 429 triggers an
+  automatic back-off instead of hammering the API.
+* Quotes carry a timestamp, so each alert is recorded with `quote_age_s` and `spot_age_s` (data staleness) and
+  `fetch_ms` (how long the batch took). Check these columns first if an alert ever looks late.
+* `DATA_MODE=chain` keeps the old per-name option-chain path (limited to 40 names).
+
+## Fewer, better alerts
+An alert now needs all of:
+1. gap >= 7% **and** (two independent signal types agree **or** one type shows >= 10%);
+2. gap >= 3x the option's bid-ask spread, spread <= 3%, premium >= Rs 6, open interest >= 1,000;
+3. a **live re-quote** of the option and the underlying just before sending: the gap must still be >= ~6% at the
+   live ask, otherwise nothing is sent (and the alert shows the live ask, not the snapshot ask);
+4. at most 8 alerts per day (`MAX_ALERTS_PER_DAY`), at least 45 s apart, best score first when several appear in
+   the same cycle.
+Knobs: `STRONG_GAP`, `THRESHOLD`, `MAX_ALERTS_PER_DAY`, `CONFIRM` in `scanner.yml`. Loosen them if you get none.
+
 ## Signals (see `gap_scanner/scanner.py` header)
 SMILE (Black-76 and Bachelier both agree, leave-one-out smile) · STALE (option did not follow a spot move) ·
 PARITY (confirmer only). Realised-vol regime check suppresses SMILE signals when ATM IV / RV is extreme.
@@ -82,7 +108,8 @@ PARITY (confirmer only). Realised-vol regime check suppresses SMILE signals when
   `docker compose up -d` (DAEMON mode, starts itself every session).
 * Scheduled runs can start late; GitHub pauses schedules in repos with no activity for 60 days.
 * Exchange holidays are not looked up; the frozen-price guard simply keeps alerts off.
-* 10-30 s polling misses gaps that close in a few seconds. Treat it as a screener.
+* A ~10 s cycle still misses gaps that close in a few seconds. The real fix is Upstox's WebSocket market feed
+  (push, milliseconds); this repo does not use it yet. Treat it as a screener.
 * The first and last minutes of the session are noisy; the research code originally skipped 5 min at each end.
   Change `SESSION_START` / `SESSION_END` in `scanner.yml` if you want that back.
 
