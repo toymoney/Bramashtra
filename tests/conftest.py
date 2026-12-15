@@ -36,8 +36,11 @@ class Harness:
         mp.setattr(g, "realised_vol", lambda k: self.rv)
         mp.setattr(g, "api_get", lambda p, q: self.rows)
         mp.setattr(g, "DATA_DIR", str(tmp))
-        for d in (g.open_signals, g.snaps, g.cooldown_until, g.stats):
+        for d in (g.open_signals, g.snaps, g.cooldown_until, g.stats, g.last_S, g.CONTRACTS, g.liq_hot):
             d.clear()
+        mp.setattr(g, "CONFIRM", False)               # confirmation has its own tests
+        g.alert_state.update({"date": "", "n": 0, "last": 0.0})
+        mp.setattr(g, "MIN_ALERT_GAP_SEC", 0)
         g.stats.update({"BUY": 0, "EXIT": 0})
         mp.setattr(g, "STATE_FILE", str(tmp / "state" / "state.json"))
         g.live_state.update({"seen": True, "last_change": __import__("time").time()})  # pretend market is live
