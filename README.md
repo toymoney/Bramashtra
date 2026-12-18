@@ -47,21 +47,44 @@ Now (`DATA_MODE=quotes`):
   state, so a shift handover does not reset the count. If a 429 still happens: >= 20 s back-off, one notice per 30 min.
 * Every alert is recorded with `quote_age_s`, `spot_age_s`, `fetch_ms` and `chain_ask`.
 
-## Alert filters ("good volume and liquidity")
-There is **no price filter**. A BUY alert needs all of:
-1. gap >= 7% **and** (two signal types agree **or** one type shows >= 10%), and gap >= 3x the bid-ask spread;
-2. **best bid AND best ask each show >= 3 lots** (`MIN_LOTS`, lot size from the instrument master; unknown lot size
-   = no alert), spread <= 3%, open interest >= 1,000;
-3. **entry sanity:** the option's last traded price must be within 4% of its bid/ask (`LTP_BAND`) and the quote and
-   spot timestamps must be < 20 s old. An ask far below the last trade is an orphan order: that was the "alert is
-   already at the target price" problem;
-4. a **live re-quote** of option + spot just before sending: the gap must still hold at the live ask;
-5. at most 8 alerts/day, >= 45 s apart, best score first.
+## Alert filters
+**Removed (switches kept, all OFF by default):** "two signal types must agree or gap >= 10%" (`STRONG_GAP=0`),
+"gap >= 3x spread" (`MIN_GAP_SPREAD_MULT=0`), the live re-quote before alerting (`CONFIRM=0`), and the daily cap /
+45 s spacing / best-first ordering (`MAX_ALERTS_PER_DAY=0`, `MIN_ALERT_GAP_SEC=0`).
 
-Exit prices are only used when the bid shows >= 1 lot. Exit labels are honest now:
-`TARGET HIT` only when the bid reached the target; `GAP CLOSED` when the market caught up with fair value at a
-profit; `SL ALERT ... gap closed without profit` when it closed below your entry (before, these were all printed
-as TARGET HIT, e.g. "TIINDIA 2100 PE bought 31.75, TARGET HIT at 31.55").
+**Kept (liquidity and data sanity, no price filter):**
+* gap >= 7% from SMILE or STALE (PARITY only confirms), the realised-vol regime check;
+* best bid AND best ask each >= 3 lots (`MIN_LOTS`), spread <= 3%, open interest >= 1,000;
+* last traded price within 4% of the bid/ask (`LTP_BAND`), quote and spot timestamps < 20 s old;
+* exit price needs >= 1 lot on the bid; honest exit labels (TARGET HIT / GAP CLOSED / SL ALERT).
+
+## Astrology overlay (`gap_scanner/astro.py`)
+**No evidence supports it.** Nothing links planetary positions to whether a mispriced option converges; the 7% gap
+signal does not depend on it. It is built as a transparent rule set that you can switch off, and it records enough to
+let your own results decide.
+
+Score = panchang + planets + time of day + the stock's own chart, computed with the Swiss Ephemeris (sidereal, Lahiri)
+for the NSE location (Exchange Plaza, BKC, Mumbai):
+* **Panchang:** tithi (Rikta / Amavasya negative), Moon nakshatra class (Kshipra/Mridu/Chara good, Tikshna bad),
+  yoga (Vyatipata, Vaidhriti etc. negative), karana (Vishti/Bhadra negative), Sarvartha Siddhi (+), Panchak (-).
+* **Planets:** Mercury retrograde, Moon with Saturn or Rahu/Ketu (-), Moon with Jupiter (+), Moon sign dignity.
+* **Time of day:** Rahu Kaal -2, Yamaganda -1, Gulika -1, Abhijit +1.5, Choghadiya (Amrit +1.5 ... Kaal -1.5),
+  planetary Hora (Jupiter/Venus +1 ... Saturn -1). All derived from that day's sunrise/sunset at NSE.
+* **Stock:** from the company's listing date (`astro_data/company_profiles.csv`): Tara Bala and Chandra Bala of
+  today's Moon against the listing Moon, and Disha Shool (the HQ city's direction from NSE vs. the weekday's
+  forbidden direction; HQ coordinates in `astro_data/cities.csv`). Names without a row get 0.
+
+`ASTRO_MODE`: `off` | `tag` (record only) | **`gate`** (default). In gate mode a signal whose total score is
+<= `ASTRO_BLOCK` (-2) is **not sent**. It is still followed as a silent paper trade and recorded with
+`astro_state=blocked`, so `python -m gap_scanner.report data` compares `astro:allowed` against `astro:blocked`.
+The day summary also shows the blocked paper result. If the ephemeris fails, alerts are sent normally.
+Before the market opens you get one **ASTRO PLAN** message: best windows, blocked windows, favourable/avoid stocks.
+Try it any time: `python -m gap_scanner.astro 2026-12-14 TCS SWIGGY`.
+Over 30 sessions the market-level part alone blocked about 25% of the 09:15-15:15 window on average, from 0% to
+94% on individual days.
+
+**Add your own companies:** append rows to `company_profiles.csv` (`symbol,listing_date,listing_time,hq_city`).
+The sample rows are dates I am confident about; verify them. I do not have a reliable source for every F&O stock.
 
 ## Signals (see `gap_scanner/scanner.py` header)
 SMILE (Black-76 and Bachelier both agree, leave-one-out smile) · STALE (option did not follow a spot move) ·
