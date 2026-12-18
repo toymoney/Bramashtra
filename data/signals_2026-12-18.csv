@@ -1,0 +1,17 @@
+ts,event,symbol,label,strike,cp,types,entry,fair,target,sl,pair,astro_state,astro_score,astro_tags,quote_age_s,spot_age_s,fetch_ms,chain_ask,gap_pct,spot,fwd,iv_rv,reason,exit_px,pnl_pct,held_s
+2026-12-18T09:20:45+05:30,BUY,SHRIRAMFIN,SHRIRAMFIN 900 CE,900.0,CE,PARITY+SMILE,10.65,11.77,11.75,10.05,,blocked,-2.5,Shukla tithi 9|Moon Uttara Bhadrapada (sthira)|yoga Vyatipata|Panchak|Moon-Saturn|Moon in Pisces|Gulika|Labh|Moon hora,9.8,5.9,6690,10.65,10.55,878.9,883.01,,,,,
+2026-12-18T09:20:45+05:30,SHADOW_OPEN,SHRIRAMFIN,SHRIRAMFIN 900 PE,900.0,PE,PARITY+SMILE,30.7,28.75,28.75,31.68,SHRIRAMFIN 900 CE,,,,,,,,,878.9,883.01,,,,,
+2026-12-18T09:21:21+05:30,EXIT,SHRIRAMFIN,SHRIRAMFIN 900 CE,,,PARITY+SMILE,10.65,,,,,blocked,-2.5,,,,,,,,,,SL gap closed,10.45,-1.88,35
+2026-12-18T09:21:21+05:30,SHADOW_EXIT,SHRIRAMFIN,SHRIRAMFIN 900 PE,,,PARITY+SMILE,30.7,28.75,,,SHRIRAMFIN 900 CE,,,,,,,,,,,,SL gap closed,31.0,-0.98,35
+2026-12-18T10:05:18+05:30,BUY,BDL,BDL 1080 PE,1080.0,PE,SMILE,9.9,10.62,10.600000000000001,9.5,,blocked,-2.5,Shukla tithi 9|Moon Uttara Bhadrapada (sthira)|yoga Vyatipata|Panchak|Moon-Saturn|Moon in Pisces|Amrit|Saturn hora,6.4,5.8,6043,9.9,7.3,1116.7,1118.49,,,,,
+2026-12-18T10:05:18+05:30,SHADOW_OPEN,BDL,BDL 1080 CE,1080.0,CE,SMILE,47.4,49.08,49.08,,BDL 1080 PE,,,,,,,,,1116.7,1118.49,,,,,
+2026-12-18T10:06:12+05:30,BUY,ITC,ITC 300 PE,300.0,PE,PARITY+SMILE,3.4,3.64,3.6,3.25,,blocked,-2.5,Shukla tithi 9|Moon Uttara Bhadrapada (sthira)|yoga Vyatipata|Panchak|Moon-Saturn|Moon in Pisces|Amrit|Saturn hora,0.3,0.2,331,3.4,7.13,301.35,300.96,,,,,
+2026-12-18T10:06:12+05:30,SHADOW_OPEN,ITC,ITC 300 CE,300.0,CE,PARITY+SMILE,4.8,4.6,4.6,4.9,ITC 300 PE,,,,,,,,,301.35,300.96,,,,,
+2026-12-18T10:06:22+05:30,EXIT,BDL,BDL 1080 PE,,,SMILE,9.9,,,,,blocked,-2.5,,,,,,,,,,TARGET,11.05,11.62,63
+2026-12-18T10:06:22+05:30,SHADOW_EXIT,BDL,BDL 1080 CE,,,SMILE,47.4,49.08,,,BDL 1080 PE,,,,,,,,,,,,TARGET,47.25,0.32,63
+2026-12-18T10:06:32+05:30,EXIT,ITC,ITC 300 PE,,,PARITY+SMILE,3.4,,,,,blocked,-2.5,,,,,,,,,,SL gap closed,3.35,-1.47,19
+2026-12-18T10:06:32+05:30,SHADOW_EXIT,ITC,ITC 300 CE,,,PARITY+SMILE,4.8,4.6,,,ITC 300 PE,,,,,,,,,,,,SL gap closed,4.9,-2.08,19
+2026-12-18T10:38:26+05:30,BUY,BEL,BEL 420 PE,420.0,PE,PARITY+SMILE,4.75,5.15,5.1000000000000005,4.55,,blocked,-2.5,Shukla tithi 9|Moon Uttara Bhadrapada (sthira)|yoga Vyatipata|Panchak|Moon-Saturn|Moon in Pisces|Amrit|Saturn hora,10.1,6.1,6093,4.75,8.37,422.7,422.19,0.99,,,,
+2026-12-18T10:38:26+05:30,SHADOW_OPEN,BEL,BEL 420 CE,420.0,CE,PARITY+SMILE,7.9,7.34,7.34,8.18,BEL 420 PE,,,,,,,,,422.7,422.19,,,,,
+2026-12-18T10:38:52+05:30,EXIT,BEL,BEL 420 PE,,,PARITY+SMILE,4.75,,,,,blocked,-2.5,,,,,,,,,,SL gap closed,4.7,-1.05,26
+2026-12-18T10:38:52+05:30,SHADOW_EXIT,BEL,BEL 420 CE,,,PARITY+SMILE,7.9,7.34,,,BEL 420 PE,,,,,,,,,,,,SL gap closed,7.95,-0.63,26
