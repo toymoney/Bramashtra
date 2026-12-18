@@ -46,12 +46,12 @@ SMILE_WINDOW = 6
 MIN_SMILE_POINTS = 4
 RISK_FREE = 0.065
 
-MAX_SPREAD_PCT = 0.03       # (ask-bid)/mid must be <= 3%
-MIN_OI = 1000
-MIN_LOTS = float(os.environ.get("MIN_LOTS", "3"))          # best bid AND best ask must each show >= 3 lots
-EXIT_MIN_LOTS = 1                                          # an exit price needs >= 1 lot behind it
-LTP_BAND = float(os.environ.get("LTP_BAND", "0.04"))       # last trade must sit within 4% of the bid/ask
-MAX_QUOTE_AGE_SEC = float(os.environ.get("MAX_QUOTE_AGE_SEC", "20"))
+MAX_SPREAD_PCT = float(os.environ.get("MAX_SPREAD_PCT", "0"))   # 0 = OFF (was: spread <= 3%)
+MIN_OI = int(os.environ.get("MIN_OI", "0"))                    # 0 = OFF
+MIN_LOTS = float(os.environ.get("MIN_LOTS", "0"))          # 0 = OFF (was: best bid AND ask >= 3 lots)
+EXIT_MIN_LOTS = float(os.environ.get("EXIT_MIN_LOTS", "0"))   # 0 = OFF
+LTP_BAND = float(os.environ.get("LTP_BAND", "0"))             # 0 = OFF (was: last trade within 4% of bid/ask)
+MAX_QUOTE_AGE_SEC = float(os.environ.get("MAX_QUOTE_AGE_SEC", "0"))   # 0 = OFF
 SMILE_MAX_SPREAD = 0.15
 
 # stale-quote (spot-move) signal
@@ -71,14 +71,15 @@ OPP_TOL = 0.01            # opposite leg counts as converged within 1% of its fa
 TIME_STOP_SEC = 120
 GAP_CLOSED_MIN_SEC = 15
 COOLDOWN_SEC = 300
-MAX_OPEN = 6
+MAX_OPEN = int(os.environ.get("MAX_OPEN", "0"))             # 0 = unlimited
+RV_FILTER = os.environ.get("RV_FILTER", "0") == "1"       # OFF (was: suppress SMILE when ATM IV / realised vol is extreme)
 TICK = 0.05
 
 # ---- data feed + Upstox rate limits (official: 50/s, 500/min, 2000 per 30 min per API) ----
 DATA_MODE = os.environ.get("DATA_MODE", "quotes")          # quotes = batched market quotes | chain = legacy
 CYCLE_SEC = float(os.environ.get("CYCLE_SEC", "10"))       # one full pass over all hot names
 COLD_EVERY = 30                                            # illiquid names are refreshed every 30th cycle
-MAX_HOT = int(os.environ.get("MAX_HOT", "60"))               # only the 60 most liquid names are polled every cycle
+MAX_HOT = int(os.environ.get("MAX_HOT", "80"))               # only the 60 most liquid names are polled every cycle
 WINDOW_STRIKES = SMILE_WINDOW + 1
 QUOTE_CHUNK = int(os.environ.get("QUOTE_CHUNK", "300"))    # instrument keys per quotes request
 LIMIT_PER_SEC = int(os.environ.get("LIMIT_PER_SEC", "5"))
@@ -116,10 +117,11 @@ SESSION_END = os.environ.get("SESSION_END", "15:15")
 MARKET_DAYS = {int(x) for x in os.environ.get("MARKET_DAYS", "0,1,2,3,4,5").split(",")}  # Mon=0 .. Sat=5
 FROZEN_SEC = 600          # no spot change anywhere for 10 min -> market treated as closed
 DAEMON = os.environ.get("DAEMON", "0") == "1"
-ASTRO_MODE = os.environ.get("ASTRO_MODE", "gate")           # off | tag (record only) | gate (block bad astro scores)
-ASTRO_BLOCK = float(os.environ.get("ASTRO_BLOCK", "-2"))   # gate: total score <= this -> alert is blocked
+ASTRO_MODE = os.environ.get("ASTRO_MODE", "select")         # off | tag (words in alert only) | gate (drop Avoid) | select (only Favourable)
+ASTRO_BLOCK = float(os.environ.get("ASTRO_BLOCK", "-2"))   # verdict "Avoid" when the internal score is <= this
+ASTRO_MIN = float(os.environ.get("ASTRO_MIN", "1"))        # verdict "Favourable" when the internal score is >= this
 ASTRO_PLAN = os.environ.get("ASTRO_PLAN", "1") == "1"      # one pre-market plan message per day
-ASTRO_TAG = os.environ.get("ASTRO_TAG", "0") == "1"        # add an "Astro +x" line to BUY alerts
+ASTRO_TAG = os.environ.get("ASTRO_TAG", "1") == "1"        # add a words-only astro line to BUY alerts
 OPS_MESSAGES = os.environ.get("OPS_MESSAGES", "1") == "1"   # start / day-summary / paused notices        # keep running day after day (VPS/Docker)
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -130,7 +132,7 @@ log = logging.getLogger("gap")
 
 # ---------------- recording ----------------
 SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
-                 "sl", "pair", "astro_state", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
+                 "sl", "pair", "astro_state", "astro_verdict", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
 stats = {"BUY": 0, "EXIT": 0}
 
 def record(event, **kw):
@@ -255,7 +257,7 @@ def build_universe():
     """name -> underlying instrument_key for every underlying that has options. Also fills CONTRACTS
     (nearest non-expiry-day expiry, every strike with its CE/PE instrument keys) from the same master file,
     so the batched-quote mode needs no per-underlying API calls."""
-    uni, raw = {}, collections.defaultdict(list)
+    uni, raw, eq_names = {}, collections.defaultdict(list), {}
     CONTRACTS.clear()
     LOT_SIZE.clear()
     try:
@@ -263,6 +265,8 @@ def build_universe():
             url = f"https://assets.upstox.com/market-quote/instruments/exchange/{seg_file}.json.gz"
             data = requests.get(url, timeout=90).content
             for ins in json.loads(gzip.GzipFile(fileobj=io.BytesIO(data)).read()):
+                if ins.get("segment") == "NSE_EQ" and ins.get("instrument_type") == "EQ" and ins.get("name"):
+                    eq_names[ins.get("instrument_key")] = ins["name"]
                 if ins.get("segment") in ("NSE_FO", "BSE_FO") and ins.get("instrument_type") in ("CE", "PE"):
                     sym, key = ins.get("underlying_symbol"), ins.get("underlying_key")
                     if not sym or not key:
@@ -276,6 +280,9 @@ def build_universe():
                         LOT_SIZE[sym] = int(ins["lot_size"])
     except Exception as e:
         log.warning("instrument master failed (%s) -> fallback list", e)
+    for sym, key in uni.items():
+        if key in eq_names:
+            astro.NAMES_EXTRA[sym] = eq_names[key]
     today = now_ist().date()
     for sym, items in raw.items():
         exps = sorted({e for e, *_ in items if e and e > today})
@@ -368,6 +375,8 @@ def rows_from_quotes(plan, quotes, S):
 
 def size_ok(name, q, lots=None):
     """Best bid AND best ask must each show >= MIN_LOTS lots (fail closed when the lot size is unknown)."""
+    if MIN_LOTS <= 0 and lots is None:
+        return True
     lot = LOT_SIZE.get(name)
     if not lot:
         return False
@@ -377,12 +386,14 @@ def size_ok(name, q, lots=None):
 def ltp_ok(q):
     """Entry sanity: the last trade must be close to the quote. An ask far below the last trade (or a bid far
     above it) is an orphan / stale order, not a price you can actually get."""
+    if LTP_BAND <= 0:
+        return True
     l = q.get("ltp") or 0
     return l > 0 and q["bid"] * (1 - LTP_BAND) <= l <= q["ask"] * (1 + LTP_BAND)
 
 def fresh_ok(q):
     a = age_s(q.get("ts"))
-    return a == "" or a <= MAX_QUOTE_AGE_SEC
+    return MAX_QUOTE_AGE_SEC <= 0 or a == "" or a <= MAX_QUOTE_AGE_SEC
 
 def age_s(ts):
     try:
@@ -585,7 +596,7 @@ def manage_open(name, rows, F, T, r, tab, quotes):
                 close_signal(key, s, name, ("SL", "SL time stop", "no quote after time stop"), None, opp_q, held)
             continue
         lot = LOT_SIZE.get(name)
-        if lot and q.get("bid_qty", 0) < EXIT_MIN_LOTS * lot and held < TIME_STOP_SEC:
+        if EXIT_MIN_LOTS and lot and q.get("bid_qty", 0) < EXIT_MIN_LOTS * lot and held < TIME_STOP_SEC:
             continue          # bid is a thin / orphan order: not an exit price you could really get
         live_fair = None
         idx = next((i for i, rw in enumerate(rows) if rw["strike_price"] == s["K"]), None)
@@ -649,7 +660,7 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
         for cp, side in (("CE", rows[i].get("call_options")), ("PE", rows[i].get("put_options"))):
             q = quote(side)
             if (not q or q["key"] in open_signals or cooldown_until.get(q["key"], 0) > time.time()
-                    or q["oi"] < MIN_OI or (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT
+                    or q["oi"] < MIN_OI or (MAX_SPREAD_PCT and (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT)
                     or not size_ok(name, q) or not ltp_ok(q) or not fresh_ok(q)):
                 continue
             ask = q["ask"]
@@ -718,7 +729,7 @@ def process_chain(name, ukey, expiry, rows, meta=None):
 
     c0, p0 = quote(rows[atm_idx].get("call_options")), quote(rows[atm_idx].get("put_options"))
     liq_hot[name] = bool(c0 and p0 and
-                         max((c0["ask"] - c0["bid"]) / c0["mid"], (p0["ask"] - p0["bid"]) / p0["mid"]) <= MAX_SPREAD_PCT
+                         (not MAX_SPREAD_PCT or max((c0["ask"] - c0["bid"]) / c0["mid"], (p0["ask"] - p0["bid"]) / p0["mid"]) <= MAX_SPREAD_PCT)
                          and min(c0["oi"], p0["oi"]) >= MIN_OI
                          and size_ok(name, c0) and size_ok(name, p0))
     lot = LOT_SIZE.get(name) or 0
@@ -731,9 +742,9 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     # Poon-Granger regime check (only for liquid names: one extra history call per name per day)
     K_atm = rows[atm_idx]["strike_price"]
     sig_atm = loo_fit(tab, -1, math.log(K_atm / F)) if len(tab) >= MIN_SMILE_POINTS else None
-    rv = realised_vol(ukey) if (liq_hot.get(name) and sig_atm) else None
+    rv = realised_vol(ukey) if (RV_FILTER and sig_atm) else None
     ratio = (sig_atm / rv) if (sig_atm and rv) else None
-    regime_ok = ratio is None or RV_MIN_RATIO <= ratio <= RV_MAX_RATIO
+    regime_ok = (not RV_FILTER) or ratio is None or RV_MIN_RATIO <= ratio <= RV_MAX_RATIO
 
     manage_open(name, rows, F, T, r, tab, quotes)
 
@@ -744,8 +755,8 @@ def process_chain(name, ukey, expiry, rows, meta=None):
         live_state["seen"], live_state["last_change"] = True, time.time()
     best = None
     sa = meta.get("spot_age", "")
-    spot_fresh = sa == "" or sa <= MAX_QUOTE_AGE_SEC
-    if market_live() and spot_fresh and sum(1 for x in open_signals.values() if not x.get("silent")) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
+    spot_fresh = MAX_QUOTE_AGE_SEC <= 0 or sa == "" or sa <= MAX_QUOTE_AGE_SEC
+    if market_live() and spot_fresh and (not MAX_OPEN or sum(1 for x in open_signals.values() if not x.get("silent")) < MAX_OPEN) and not any(s["name"] == name for s in open_signals.values()):
         best = find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes)
 
     iv_now, vol_now = {}, {}
@@ -811,18 +822,22 @@ def emit_signal(ctx):
     ev, astro_state = None, ""
     if ASTRO_MODE != "off" and astro.AVAILABLE:
         try:
-            ev = astro.evaluate(name, now_ist())
-            astro_state = "blocked" if (ASTRO_MODE == "gate" and ev["total"] <= ASTRO_BLOCK) else "allowed"
+            ev = astro.evaluate(name, now_ist(), ASTRO_BLOCK, ASTRO_MIN)
+            bad = (ASTRO_MODE == "gate" and ev["verdict"] == "Avoid") or \
+                  (ASTRO_MODE == "select" and ev["verdict"] != "Favourable")
+            astro_state = "blocked" if bad else "allowed"
         except Exception as e:
             log.warning("astro failed for %s: %s", name, e)
     silent = astro_state == "blocked"
     open_signals[q["key"]] = {"name": name, "label": label, "K": K, "cp": cp, "entry": entry,
                               "fair0": fair, "target": target, "t0": time.time(),
                               "types": best["types"], "entry_iv": entry_iv, "opp": opp, "silent": silent,
-                              "astro_state": astro_state, "astro_score": ev["total"] if ev else ""}
+                              "astro_state": astro_state, "astro_score": ev["total"] if ev else "",
+                              "astro_verdict": ev["verdict"] if ev else ""}
     ratio = ctx["ratio"]
     record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry,
-           astro_state=astro_state, astro_score=ev["total"] if ev else "",
+           astro_state=astro_state, astro_verdict=ev["verdict"] if ev else "",
+           astro_score=ev["total"] if ev else "",
            astro_tags=("|".join(ev["tags"]) if ev else ""),
            fair=round(fair, 2), target=target, sl=sl, gap_pct=round(gap * 100, 2),
            spot=S, fwd=round(F, 2), iv_rv=round(ratio, 2) if ratio else "",
@@ -833,11 +848,11 @@ def emit_signal(ctx):
                types=best["types"], entry=opp["entry"], fair=opp["fair"], target=opp["fair"],
                sl=opp["sl"] if opp["armed"] else "", spot=S, fwd=round(F, 2))
     if silent:
-        log.info("astro BLOCKED %s (score %.1f <= %.1f): %s", label, ev["total"], ASTRO_BLOCK, ev["short"])
+        log.info("astro BLOCKED %s (%s): %s", label, ev["verdict"], ev["short"])
         return False
     msg = f"BUY {label} at {entry:.2f}\nTarget {target:.2f} , SL next alert"
     if ASTRO_TAG and ev:
-        msg += f"\nAstro {ev['total']:+.1f}: {ev['short']}"
+        msg += "\n" + ev["line"]                    # words only: Favourable / Neutral / Avoid + reasons
     telegram(msg)
     alert_state["n"] += 1
     alert_state["last"] = time.time()
@@ -977,7 +992,7 @@ def run_session():
         ops("Astro layer is OFF: pyswisseph is not installed.")
     elif ASTRO_MODE != "off" and ASTRO_PLAN and alert_state.get("plan") != now_ist().date().isoformat():
         try:
-            telegram(astro.plan_text(now_ist().date(), list(universe), ASTRO_BLOCK))
+            telegram(astro.plan_text(now_ist().date(), list(universe), ASTRO_BLOCK, ASTRO_MIN))
             alert_state["plan"] = now_ist().date().isoformat()
         except Exception as e:
             log.warning("astro plan failed: %s", e)

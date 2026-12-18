@@ -7,6 +7,9 @@ alert is recorded with its astro score, so your own records can show whether it 
 
 Inputs   : Swiss Ephemeris (sidereal / Lahiri), NSE location (BKC, Mumbai), company listing date + HQ city
            (gap_scanner/astro_data/company_profiles.csv, cities.csv).
+Also     : sector <-> planet matching (a strong Sun favours power / oil & gas / PSU companies, etc.), the company's
+           name (numerology + name nakshatra) and its HQ location (Disha Shool + local muhurta at the HQ city).
+Alerts   : shown in WORDS only (Favourable / Neutral / Avoid + reasons); numeric scores exist only in the CSV records.
 Scores   : panchang (tithi, nakshatra class, yoga, karana, Sarvartha Siddhi, Panchak)
            + planets (Mercury retrograde, Moon with Saturn / Rahu-Ketu / Jupiter, Moon sign dignity)
            + time of day (Rahu Kaal, Yamaganda, Gulika, Abhijit muhurta, Choghadiya, planetary Hora)
@@ -214,15 +217,21 @@ def score_time(t, dp):
 
 # ---------------- company profile (listing chart + HQ) ----------------
 _profiles, _cities, _natal = {}, {}, {}
+_companies, _sectors = {}, {}
+NAMES_EXTRA = {}          # symbol -> company name read from the Upstox instrument master
 
 def _load():
-    if _profiles:
+    if _profiles and _companies:
         return
     for row in csv.DictReader(open(os.path.join(HERE, "astro_data", "cities.csv"))):
         _cities[row["city"]] = (float(row["lat"]), float(row["lon"]))
     lines = [l for l in open(os.path.join(HERE, "astro_data", "company_profiles.csv")) if not l.startswith("#")]
     for row in csv.DictReader(lines):
         _profiles[row["symbol"].strip().upper()] = row
+    for row in csv.DictReader([l for l in open(os.path.join(HERE, "astro_data", "companies.csv")) if not l.startswith("#")]):
+        _companies[row["symbol"].strip().upper()] = row
+    for row in csv.DictReader([l for l in open(os.path.join(HERE, "astro_data", "sector_planets.csv")) if not l.startswith("#")]):
+        _sectors[row["sector"].strip()] = (row["primary"].strip(), row["secondary"].strip())
 
 def distance_km(a, b):
     p1, p2 = math.radians(a[0]), math.radians(b[0])
@@ -251,43 +260,215 @@ def natal(symbol):
         _natal[sym] = {"nak": int(moon // (360 / 27)), "sign": int(moon // 30), "hq": r.get("hq_city", "").strip()}
     return _natal[sym]
 
-def score_stock(symbol, moon, wd):
+def score_stock(symbol, moon, wd=None):
+    """Listing chart: Tara Bala + Chandra Bala of today's Moon against the Moon at the company's listing."""
     n = natal(symbol)
     if not n:
         return 0.0, []
-    s, tags = 0.0, []
-    count = ((int(moon // (360 / 27)) - n["nak"]) % 27) + 1
+    return _bala(moon, n["nak"], n["sign"], "listing")
+
+def _bala(moon, nak0, sign0, label):
+    count = ((int(moon // (360 / 27)) - nak0) % 27) + 1
     tara = ((count - 1) % 9) + 1
-    s += TARA_SCORE[tara]
-    tags.append(f"Tara {TARA_NAME[tara]}")
-    house = ((int(moon // 30) - n["sign"]) % 12) + 1             # today's Moon counted from the listing Moon
-    if house in (1, 3, 6, 7, 10, 11):
-        s += 1.0
-    elif house in (4, 8, 12):
+    s = TARA_SCORE[tara]
+    house = ((int(moon // 30) - sign0) % 12) + 1
+    s += 1.0 if house in (1, 3, 6, 7, 10, 11) else -1.0 if house in (4, 8, 12) else 0.0
+    return s, [f"{label}: Tara {TARA_NAME[tara]}", f"{label}: Chandra bala house {house}"]
+
+# ---------------- planet strength, sector, name, location ----------------
+SIGN_LORD = ["Mars", "Venus", "Mercury", "Moon", "Sun", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Saturn",
+             "Jupiter"]
+EXALT = {"Sun": 0, "Moon": 1, "Mars": 9, "Mercury": 5, "Jupiter": 3, "Venus": 11, "Saturn": 6, "Rahu": 1}
+DEBIL = {"Sun": 6, "Moon": 7, "Mars": 3, "Mercury": 11, "Jupiter": 9, "Venus": 5, "Saturn": 0, "Rahu": 7}
+FRIENDS = {"Sun": {"Moon", "Mars", "Jupiter"}, "Moon": {"Sun", "Mercury"}, "Mars": {"Sun", "Moon", "Jupiter"},
+           "Mercury": {"Sun", "Venus"}, "Jupiter": {"Sun", "Moon", "Mars"}, "Venus": {"Mercury", "Saturn"},
+           "Saturn": {"Mercury", "Venus"}}
+ENEMIES = {"Sun": {"Venus", "Saturn"}, "Moon": set(), "Mars": {"Mercury"}, "Mercury": {"Moon"},
+           "Jupiter": {"Mercury", "Venus"}, "Venus": {"Sun", "Moon"}, "Saturn": {"Sun", "Moon", "Mars"}}
+COMBUST_ORB = {"Moon": 12, "Mars": 17, "Mercury": 14, "Jupiter": 11, "Venus": 10, "Saturn": 15}
+STRENGTH_PLANETS = ("Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn", "Rahu")
+
+def strength_word(v):
+    return ("very strong" if v >= 2.5 else "strong" if v >= 1.25 else "moderate" if v > -1.0
+            else "weak" if v > -2.0 else "very weak")
+
+def planet_strength(P, when, dp, with_hora=True):
+    """Simplified Parashari strength: sign dignity, combustion, Moon brightness, weekday lord, current hora."""
+    wd, sun = when.weekday(), P["Sun"][0]
+    hora = next((l for a, b, l in dp["hora"] if a <= when < b), None) if with_hora else None
+    out = {}
+    for p in STRENGTH_PLANETS:
+        lon = P[p][0]
+        sign = int(lon // 30)
+        v = 0.0
+        if EXALT[p] == sign:
+            v += 2.0
+        elif DEBIL[p] == sign:
+            v -= 2.0
+        elif p == "Rahu":
+            v += 1.5 if sign == 10 else 0.0
+        else:
+            lord = SIGN_LORD[sign]
+            v += 1.5 if lord == p else 0.75 if lord in FRIENDS[p] else -0.75 if lord in ENEMIES[p] else 0.0
+        if p in COMBUST_ORB and _sep(lon, sun) < COMBUST_ORB[p]:
+            v -= 1.0
+        if p == "Moon":
+            tithi = int(((P["Moon"][0] - sun) % 360) // 12) + 1
+            v += 1.0 * (1 - abs(tithi - 15) / 15)                   # brightest around Purnima
+        if DAY_LORD[wd] == p:
+            v += 1.0
+        if hora == p:
+            v += 0.5
+        out[p] = v
+    return out
+
+def sector_nice(sector):
+    return sector.replace("_", " ")
+
+def score_sector(sector, strengths):
+    pl = _sectors.get(sector)
+    if not pl:
+        return 0.0, [], ""
+    p1, p2 = pl
+    v = max(-3.0, min(3.0, strengths[p1] + 0.5 * strengths.get(p2, 0.0)))
+    word = f"{p1} {strength_word(strengths[p1])} for {sector_nice(sector)} sector"
+    return v, [word], word
+
+CHALDEAN = {}
+for _v, _ls in {1: "AIJQY", 2: "BKR", 3: "CGLS", 4: "DMT", 5: "HNX E".replace(" ", ""), 6: "UVW", 7: "OZ", 8: "FP"}.items():
+    for _l in _ls:
+        CHALDEAN[_l] = _v
+NUMBER_PLANET = {1: "Sun", 2: "Moon", 3: "Jupiter", 4: "Rahu", 5: "Mercury", 6: "Venus", 7: "Ketu", 8: "Saturn",
+                 9: "Mars"}
+# starting syllables of the four padas of each nakshatra (approximation for English spellings)
+SYLLABLES = [["chu", "che", "cho", "la"], ["li", "lu", "le", "lo"], ["a", "i", "u", "e"], ["o", "va", "vi", "vu"],
+             ["ve", "vo", "ka", "ki"], ["ku", "gha", "ng", "chha"], ["ke", "ko", "ha", "hi"], ["hu", "he", "ho", "da"],
+             ["di", "du", "de", "do"], ["ma", "mi", "mu", "me"], ["mo", "ta", "ti", "tu"], ["te", "to", "pa", "pi"],
+             ["pu", "sha", "na", "tha"], ["pe", "po", "ra", "ri"], ["ru", "re", "ro", "ta"], ["ti", "tu", "te", "to"],
+             ["na", "ni", "nu", "ne"], ["no", "ya", "yi", "yu"], ["ye", "yo", "bha", "bhi"], ["bhu", "dha", "pha", "dha"],
+             ["bhe", "bho", "ja", "ji"], ["ju", "je", "jo", "khi"], ["ga", "gi", "gu", "ge"], ["go", "sa", "si", "su"],
+             ["se", "so", "da", "di"], ["du", "tha", "jha", "na"], ["de", "do", "cha", "chi"]]
+_SYL = {}
+for _n, _row in enumerate(SYLLABLES):
+    for _p, _syl in enumerate(_row):
+        _SYL.setdefault(_syl, (_n, _p))                        # first occurrence wins for shared syllables
+
+def _clean_name(name):
+    words = [w for w in "".join(c if c.isalpha() or c == " " else " " for c in name.upper()).split()
+             if w not in ("LTD", "LIMITED", "THE", "AND")]
+    return words
+
+def name_number(name):
+    n = sum(CHALDEAN.get(c, 0) for c in "".join(_clean_name(name)))
+    while n > 9:
+        n = sum(int(d) for d in str(n))
+    return n
+
+def name_nakshatra(name):
+    words = _clean_name(name)
+    if not words:
+        return None
+    w = words[0].lower()
+    for ln in (4, 3, 2, 1):
+        if w[:ln] in _SYL:
+            nak, pada = _SYL[w[:ln]]
+            return nak, (nak * 4 + pada) // 9
+    return None
+
+def company_name(symbol):
+    _load()
+    sym = symbol.upper()
+    return (_companies.get(sym, {}).get("name") or NAMES_EXTRA.get(sym) or "").strip()
+
+def score_name(symbol, moon, strengths):
+    nm = company_name(symbol)
+    if not nm:
+        return 0.0, [], ""
+    s, tags, words = 0.0, [], []
+    planet = NUMBER_PLANET.get(name_number(nm))
+    if planet in strengths:
+        s += 0.5 * strengths[planet]
+        words.append(f"name ruled by {planet} ({strength_word(strengths[planet])})")
+    nn = name_nakshatra(nm)
+    if nn:
+        b, t = _bala(moon, nn[0], nn[1], "name")
+        s += 0.5 * b
+        words.append("name star friendly today" if b > 0 else "name star unfriendly today" if b < 0 else "")
+    return s, tags, ", ".join(w for w in words if w)
+
+def hq_of(symbol):
+    _load()
+    sym = symbol.upper()
+    return (_natal.get(sym, {}).get("hq") or _companies.get(sym, {}).get("hq_city") or "").strip()
+
+def score_location(symbol, when):
+    """HQ city: Disha Shool (HQ direction from NSE vs the weekday's forbidden direction) + local muhurta at the HQ."""
+    hq = hq_of(symbol)
+    coords = _cities.get(hq)
+    if not hq or not coords or distance_km(NSE, coords) <= 50:
+        return 0.0, [], (f"HQ {hq} (same city as NSE)" if hq else "")
+    s, words = 0.0, []
+    wd = when.weekday()
+    if direction(bearing(NSE, coords)) == SHOOL_DIR[wd]:
         s -= 1.0
-    tags.append(f"Chandra bala house {house}")
-    hq = _cities.get(n["hq"])
-    if hq and distance_km(NSE, hq) > 50:
-        if direction(bearing(NSE, hq)) == SHOOL_DIR[wd]:
-            s -= 1.0
-            tags.append(f"Disha Shool (HQ {n['hq']} is {SHOOL_DIR[wd]} of NSE)")
-    return s, tags
+        words.append(f"HQ {hq} is in today's Disha Shool direction")
+    else:
+        words.append(f"HQ {hq} direction fine")
+    st, _ = score_time(when, day_parts(when.date(), coords[0], coords[1]))
+    s += 0.5 * st
+    if st >= 1.0:
+        words.append(f"local time at {hq} favourable")
+    elif st <= -1.5:
+        words.append(f"local time at {hq} unfavourable")
+    return s, [], ", ".join(words)
 
 # ---------------- public API ----------------
-def evaluate(symbol, when=None):
-    """Astro score for `symbol` at `when` (default now). Higher = more favourable."""
+def verdict_of(total, lo=-2.0, hi=1.0):
+    return "Favourable" if total >= hi else "Avoid" if total <= lo else "Neutral"
+
+def time_words(t, dp):
+    """Plain-language description of the moment (no numbers)."""
+    bits = []
+    for a, b, name in dp["chog"]:
+        if a <= t < b:
+            bits.append(f"{name} time")
+    for a, b, lord in dp["hora"]:
+        if a <= t < b and HORA_SCORE[lord] >= 1.0:
+            bits.append(f"{lord} hora")
+    if _in(t, dp["abhijit"]):
+        bits.append("Abhijit muhurta")
+    for key, nm in (("rahu", "Rahu Kaal"), ("yama", "Yamaganda"), ("gulika", "Gulika")):
+        if _in(t, dp[key]):
+            bits.append(f"{nm} (avoid)")
+    return bits
+
+def evaluate(symbol, when=None, lo=-2.0, hi=1.0):
+    """Astro assessment of `symbol` at `when`. Returns numeric parts (for the CSV records) and a words-only
+    `line` for the alert; the verdict is Favourable / Neutral / Avoid relative to thresholds hi / lo."""
     if not AVAILABLE:
         raise RuntimeError("pyswisseph is not installed")
+    _load()
     when = when or dt.datetime.now(IST)
     P = planets(when)
     pan = panchang(P["Sun"][0], P["Moon"][0])
-    wd = when.weekday()
-    s1, t1 = score_panchang(pan, wd, P["Moon"][0])
+    wd, moon = when.weekday(), P["Moon"][0]
+    dp = day_parts(when.date())
+    s1, t1 = score_panchang(pan, wd, moon)
     s2, t2 = score_planets(P)
-    s3, t3 = score_time(when, day_parts(when.date()))
-    s4, t4 = score_stock(symbol, P["Moon"][0], wd)
-    return {"total": round(s1 + s2 + s3 + s4, 2), "panchang": s1, "planets": s2, "time": s3, "stock": s4,
-            "tags": t1 + t2 + t3 + t4, "short": ", ".join(t3[:2] + t1[1:2] + t4[:1])}
+    s3, t3 = score_time(when, dp)
+    strengths = planet_strength(P, when, dp)
+    sec = _companies.get(symbol.upper(), {}).get("sector", "")
+    s5, t5, w_sector = score_sector(sec, strengths) if sec else (0.0, [], "")
+    s6, t6, w_name = score_name(symbol, moon, strengths)
+    s7, t7, w_loc = score_location(symbol, when)
+    s4, t4 = score_stock(symbol, moon)
+    total = round(s1 + s2 + s3 + s4 + s5 + s6 + s7, 2)
+    verdict = verdict_of(total, lo, hi)
+    day_words = [f"Moon in {NAK[pan['nak']]}"] + (["Sarvartha Siddhi"] if pan["nak"] in SARVARTHA[wd] else [])
+    parts = [w for w in (w_sector, ", ".join(time_words(when, dp)), w_loc, w_name, ", ".join(day_words)) if w]
+    return {"total": total, "verdict": verdict, "panchang": s1, "planets": s2, "time": s3, "stock": s4,
+            "sector": s5, "name": s6, "location": s7, "tags": t1 + t2 + t3 + t4 + t5 + t6 + t7,
+            "short": "; ".join(parts), "line": f"Astro: {verdict} - " + "; ".join(parts[:4])}
 
 def _windows(scores, label_ok):
     """Collapse [(time, score)] into contiguous windows where label_ok(score)."""
@@ -302,38 +483,48 @@ def _windows(scores, label_ok):
         out.append((start, last))
     return out
 
-def plan_text(date, symbols=(), block=-2.0, top=5):
-    """Pre-market plan: day character, best/avoid time windows inside 09:15-15:15, best/avoid stocks."""
+def plan_text(date, symbols=(), block=-2.0, minimum=1.0, top=6):
+    """Pre-market plan in words: strong/weak planets, favoured sectors, best/avoid windows, favoured companies."""
+    _load()
     t0 = dt.datetime(date.year, date.month, date.day, 9, 15, tzinfo=IST)
+    dp = day_parts(date)
     slots = [t0 + dt.timedelta(minutes=5 * i) for i in range(73)]            # 09:15 .. 15:15
     market = []
     for t in slots:
         P = planets(t)
         pan = panchang(P["Sun"][0], P["Moon"][0])
-        s = score_panchang(pan, t.weekday(), P["Moon"][0])[0] + score_planets(P)[0] + \
-            score_time(t, day_parts(date))[0]
-        market.append((t, s))
-    P = planets(t0)
+        market.append((t, score_panchang(pan, t.weekday(), P["Moon"][0])[0] + score_planets(P)[0]
+                       + score_time(t, dp)[0]))
+    noon = dt.datetime(date.year, date.month, date.day, 12, 0, tzinfo=IST)
+    P = planets(noon)
     pan = panchang(P["Sun"][0], P["Moon"][0])
-    day_tags = score_panchang(pan, date.weekday(), P["Moon"][0])[1][:3] + score_planets(P)[1][:2]
+    st = planet_strength(P, noon, dp, with_hora=False)
+    strong = [p for p in sorted(st, key=st.get, reverse=True) if st[p] >= 1.25][:4]
+    weak = [p for p in sorted(st, key=st.get) if st[p] <= -1.0][:3]
+    sec = {k: max(-3, min(3, st[a] + 0.5 * st.get(b, 0))) for k, (a, b) in _sectors.items()}
+    fav_sec = [sector_nice(k) for k, v in sorted(sec.items(), key=lambda x: -x[1]) if v >= 1.25][:5]
+    bad_sec = [sector_nice(k) for k, v in sorted(sec.items(), key=lambda x: x[1]) if v <= -1.0][:4]
     close = dt.datetime(date.year, date.month, date.day, 15, 15, tzinfo=IST)
     fmt = lambda w: f"{w[0]:%H:%M}-{min(w[1] + dt.timedelta(minutes=5), close):%H:%M}"
     best = sorted(_windows(market, lambda x: x >= 2.0), key=lambda w: -(w[1] - w[0]).total_seconds())[:3]
     avoid = sorted(_windows(market, lambda x: x <= block), key=lambda w: -(w[1] - w[0]).total_seconds())[:3]
-    lines = [f"ASTRO PLAN {date:%a %d-%b-%Y}", "Day: " + "; ".join(day_tags),
-             "Best windows: " + (", ".join(fmt(w) for w in best) or "none above +2"),
-             f"Blocked windows (score <= {block:g}): " + (", ".join(fmt(w) for w in avoid) or "none")]
-    noon = dt.datetime(date.year, date.month, date.day, 12, 0, tzinfo=IST)
+    lines = [f"ASTRO PLAN {date:%a %d-%b-%Y}",
+             f"Day: Moon in {NAK[pan['nak']]}; {pan['paksha']} paksha" + ("; Sarvartha Siddhi" if pan["nak"] in SARVARTHA[date.weekday()] else ""),
+             "Strong planets: " + (", ".join(strong) or "none") + ("  |  Weak: " + ", ".join(weak) if weak else ""),
+             "Favoured sectors: " + (", ".join(fav_sec) or "none") + ("  |  Avoid: " + ", ".join(bad_sec) if bad_sec else ""),
+             "Best times: " + (", ".join(fmt(w) for w in best) or "no standout window"),
+             "Avoid times: " + (", ".join(fmt(w) for w in avoid) or "none")]
     ranked = []
     for sym in symbols:
-        if natal(sym):
-            ranked.append((score_stock(sym, planets(noon)["Moon"][0], date.weekday())[0], sym))
+        if sym.upper() in _companies or natal(sym):
+            sector = _companies.get(sym.upper(), {}).get("sector", "")
+            v = (score_sector(sector, st)[0] if sector else 0.0) + score_name(sym, P["Moon"][0], st)[0] \
+                + score_location(sym, noon)[0] + score_stock(sym, P["Moon"][0])[0]
+            ranked.append((v, sym))
     if ranked:
         ranked.sort(reverse=True)
-        lines.append("Favourable stocks: " + ", ".join(f"{s} ({v:+.0f})" for v, s in ranked[:top] if v > 0))
-        lines.append("Avoid today: " + ", ".join(f"{s} ({v:+.0f})" for v, s in ranked[::-1][:top] if v < 0))
-    else:
-        lines.append("Stock ranking: no listing data in company_profiles.csv for the watched names.")
+        lines.append("Favoured companies: " + ", ".join(s for v, s in ranked[:top] if v >= 1.0))
+        lines.append("Avoid today: " + ", ".join(s for v, s in ranked[::-1][:top] if v <= -1.0))
     return "\n".join(lines)
 
 if __name__ == "__main__":
