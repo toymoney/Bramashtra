@@ -28,6 +28,10 @@ import os, io, gzip, json, csv, sys, time, math, logging, collections, datetime 
 from urllib.parse import quote as urlquote
 import requests
 import numpy as np
+try:
+    from . import astro
+except ImportError:                 # run as a plain script
+    import astro
 from scipy.stats import norm
 from scipy.optimize import brentq
 
@@ -82,12 +86,12 @@ LIMIT_PER_MIN = int(os.environ.get("LIMIT_PER_MIN", "150"))
 LIMIT_PER_30MIN = int(os.environ.get("LIMIT_PER_30MIN", "800"))    # quotes API is reported at 1000 / 30 min; stay well under
 
 # ---- "few but best" alert quality ----
-STRONG_GAP = float(os.environ.get("STRONG_GAP", "0.10"))   # one signal type alone needs >= 10% gap ...
+STRONG_GAP = float(os.environ.get("STRONG_GAP", "0"))      # 0 = OFF (was: two types agree or gap >= 10%) ...
 #                                                            ... otherwise two independent types must agree
-MIN_GAP_SPREAD_MULT = 3.0                                  # gap must be >= 3x the bid-ask spread
-CONFIRM = os.environ.get("CONFIRM", "1") == "1"            # re-quote option + spot just before alerting
-MAX_ALERTS_PER_DAY = int(os.environ.get("MAX_ALERTS_PER_DAY", "8"))
-MIN_ALERT_GAP_SEC = int(os.environ.get("MIN_ALERT_GAP_SEC", "45"))
+MIN_GAP_SPREAD_MULT = float(os.environ.get("MIN_GAP_SPREAD_MULT", "0"))   # 0 = OFF (was: gap >= 3x spread)
+CONFIRM = os.environ.get("CONFIRM", "0") == "1"            # OFF (was: live re-quote before alerting)
+MAX_ALERTS_PER_DAY = int(os.environ.get("MAX_ALERTS_PER_DAY", "0"))   # 0 = unlimited
+MIN_ALERT_GAP_SEC = int(os.environ.get("MIN_ALERT_GAP_SEC", "0"))     # 0 = no spacing
 INTERVAL_INDEX = 10       # chain mode only
 INTERVAL_HOT = 30
 INTERVAL_COLD = 300
@@ -112,6 +116,10 @@ SESSION_END = os.environ.get("SESSION_END", "15:15")
 MARKET_DAYS = {int(x) for x in os.environ.get("MARKET_DAYS", "0,1,2,3,4,5").split(",")}  # Mon=0 .. Sat=5
 FROZEN_SEC = 600          # no spot change anywhere for 10 min -> market treated as closed
 DAEMON = os.environ.get("DAEMON", "0") == "1"
+ASTRO_MODE = os.environ.get("ASTRO_MODE", "gate")           # off | tag (record only) | gate (block bad astro scores)
+ASTRO_BLOCK = float(os.environ.get("ASTRO_BLOCK", "-2"))   # gate: total score <= this -> alert is blocked
+ASTRO_PLAN = os.environ.get("ASTRO_PLAN", "1") == "1"      # one pre-market plan message per day
+ASTRO_TAG = os.environ.get("ASTRO_TAG", "0") == "1"        # add an "Astro +x" line to BUY alerts
 OPS_MESSAGES = os.environ.get("OPS_MESSAGES", "1") == "1"   # start / day-summary / paused notices        # keep running day after day (VPS/Docker)
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -122,7 +130,7 @@ log = logging.getLogger("gap")
 
 # ---------------- recording ----------------
 SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
-                 "sl", "pair", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
+                 "sl", "pair", "astro_state", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
 stats = {"BUY": 0, "EXIT": 0}
 
 def record(event, **kw):
@@ -502,7 +510,7 @@ def smile_normal(tabn, i, K, F):
 # ---------------- state ----------------
 open_signals, cooldown_until, liq_hot, next_due, snaps = {}, {}, {}, {}, {}
 liq_score = {}                                         # ATM top-of-book depth in lots (liquidity rank)
-alert_state = {"date": "", "n": 0, "last": 0.0}        # daily alert cap + spacing
+alert_state = {"date": "", "n": 0, "last": 0.0, "plan": ""}        # daily alert cap + spacing
 last_S = {}                                            # last spot per underlying (window centring)
 live_state = {"seen": False, "last_change": 0.0}   # has any spot price actually moved this shift?
 
@@ -542,7 +550,9 @@ def evaluate_exit(s, q, opp_q, live_iv, live_fair, held):
 
 def close_signal(key, s, name, res, bid, opp_q, held):
     verb, code, detail = res
-    if verb == "SL":
+    if s.get("silent"):
+        pass                                  # astro-blocked paper trade: recorded, never sent
+    elif verb == "SL":
         telegram(f"SL ALERT: EXIT {s['label']} at {bid:.2f}\nReason: {detail}" if bid
                  else f"SL ALERT: EXIT {s['label']} at market\nReason: {detail}")
     elif verb == "GAP CLOSED":
@@ -551,6 +561,7 @@ def close_signal(key, s, name, res, bid, opp_q, held):
         telegram(f"TARGET HIT: EXIT {s['label']} at {bid:.2f}")
     pnl = (bid - s["entry"]) / s["entry"] * 100 if bid else ""
     record("EXIT", symbol=name, label=s["label"], types=s["types"], entry=s["entry"], reason=code,
+           astro_state=s.get("astro_state", ""), astro_score=s.get("astro_score", ""),
            exit_px=round(bid, 2) if bid else "", pnl_pct=round(pnl, 2) if bid else "", held_s=int(held))
     o = s.get("opp")
     if o:   # the opposite leg is only recorded (never alerted): short at bid, bought back at ask
@@ -734,7 +745,7 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     best = None
     sa = meta.get("spot_age", "")
     spot_fresh = sa == "" or sa <= MAX_QUOTE_AGE_SEC
-    if market_live() and spot_fresh and len(open_signals) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
+    if market_live() and spot_fresh and sum(1 for x in open_signals.values() if not x.get("silent")) < MAX_OPEN and not any(s["name"] == name for s in open_signals.values()):
         best = find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes)
 
     iv_now, vol_now = {}, {}
@@ -760,7 +771,7 @@ def emit_signal(ctx):
     today = now_ist().date().isoformat()
     if alert_state["date"] != today:
         alert_state.update(date=today, n=0, last=0.0)
-    if alert_state["n"] >= MAX_ALERTS_PER_DAY:
+    if MAX_ALERTS_PER_DAY and alert_state["n"] >= MAX_ALERTS_PER_DAY:
         log.info("skip %s %s: daily alert cap reached", name, K)
         return False
     if time.time() - alert_state["last"] < MIN_ALERT_GAP_SEC:
@@ -795,11 +806,24 @@ def emit_signal(ctx):
     entry_iv = iv76(entry, F, K, T, r, cp) or 0
     label = f"{name} {K:g} {cp}"
     opp = best.get("opp")
+
+    # astrology overlay (panchang + planets + time of day + the company's listing chart / HQ direction)
+    ev, astro_state = None, ""
+    if ASTRO_MODE != "off" and astro.AVAILABLE:
+        try:
+            ev = astro.evaluate(name, now_ist())
+            astro_state = "blocked" if (ASTRO_MODE == "gate" and ev["total"] <= ASTRO_BLOCK) else "allowed"
+        except Exception as e:
+            log.warning("astro failed for %s: %s", name, e)
+    silent = astro_state == "blocked"
     open_signals[q["key"]] = {"name": name, "label": label, "K": K, "cp": cp, "entry": entry,
                               "fair0": fair, "target": target, "t0": time.time(),
-                              "types": best["types"], "entry_iv": entry_iv, "opp": opp}
+                              "types": best["types"], "entry_iv": entry_iv, "opp": opp, "silent": silent,
+                              "astro_state": astro_state, "astro_score": ev["total"] if ev else ""}
     ratio = ctx["ratio"]
     record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry,
+           astro_state=astro_state, astro_score=ev["total"] if ev else "",
+           astro_tags=("|".join(ev["tags"]) if ev else ""),
            fair=round(fair, 2), target=target, sl=sl, gap_pct=round(gap * 100, 2),
            spot=S, fwd=round(F, 2), iv_rv=round(ratio, 2) if ratio else "",
            quote_age_s=age_s(q.get("ts")), spot_age_s=spot_age,
@@ -808,7 +832,13 @@ def emit_signal(ctx):
         record("SHADOW_OPEN", symbol=name, label=opp["label"], pair=label, strike=K, cp=opp["cp"],
                types=best["types"], entry=opp["entry"], fair=opp["fair"], target=opp["fair"],
                sl=opp["sl"] if opp["armed"] else "", spot=S, fwd=round(F, 2))
-    telegram(f"BUY {label} at {entry:.2f}\nTarget {target:.2f} , SL next alert")
+    if silent:
+        log.info("astro BLOCKED %s (score %.1f <= %.1f): %s", label, ev["total"], ASTRO_BLOCK, ev["short"])
+        return False
+    msg = f"BUY {label} at {entry:.2f}\nTarget {target:.2f} , SL next alert"
+    if ASTRO_TAG and ev:
+        msg += f"\nAstro {ev['total']:+.1f}: {ev['short']}"
+    telegram(msg)
     alert_state["n"] += 1
     alert_state["last"] = time.time()
     log.info("signal %s %s entry %.2f fair %.2f gap %.1f%% score %.0f", label, best["types"], entry, fair,
@@ -869,7 +899,7 @@ def run_cycle(universe, cycle_no):
                             {"spot_age": age_s(uq.get("timestamp")), "fetch_ms": fetch_ms})
         if ctx:
             cands.append(ctx)
-    for ctx in sorted(cands, key=lambda c: c["best"]["score"], reverse=True):   # best first, caps apply
+    for ctx in cands:
         emit_signal(ctx)
     return len(plan)
 
@@ -916,13 +946,19 @@ def daily_summary():
         rows = list(csv.DictReader(open(path)))
     except Exception:
         return "Day summary: no signals today."
-    buys = [r for r in rows if r["event"] == "BUY"]
-    pnl = [float(r["pnl_pct"]) for r in rows if r["event"] == "EXIT" and r["pnl_pct"] != ""]
-    if not pnl:
-        return f"Day summary: {len(buys)} signals, none closed with a price."
-    wins = 100 * sum(x > 0 for x in pnl) / len(pnl)
-    return (f"Day summary {now_ist().date().isoformat()}: {len(buys)} signals, {len(pnl)} closed, "
-            f"win {wins:.0f}%, avg P/L {sum(pnl)/len(pnl):+.1f}% (at bid, before costs)")
+    sent = [r for r in rows if r.get("astro_state") != "blocked"]
+    blocked = [r for r in rows if r.get("astro_state") == "blocked"]
+    buys = [r for r in sent if r["event"] == "BUY"]
+    pnl = [float(r["pnl_pct"]) for r in sent if r["event"] == "EXIT" and r["pnl_pct"] != ""]
+    bp = [float(r["pnl_pct"]) for r in blocked if r["event"] == "EXIT" and r["pnl_pct"] != ""]
+    txt = f"Day summary {now_ist().date().isoformat()}: {len(buys)} signals"
+    if pnl:
+        txt += (f", {len(pnl)} closed, win {100*sum(x>0 for x in pnl)/len(pnl):.0f}%, "
+                f"avg P/L {sum(pnl)/len(pnl):+.1f}% (at bid, before costs)")
+    if blocked:
+        txt += (f"\nAstro-blocked (not sent): {sum(r['event']=='BUY' for r in blocked)} signals"
+                + (f", paper avg P/L {sum(bp)/len(bp):+.1f}%" if bp else ""))
+    return txt
 
 def run_session():
     started = time.time()
@@ -937,6 +973,14 @@ def run_session():
     if mode == "chain" and len(universe) > MAX_CHAIN_NAMES:
         keep = [n for n in universe if n in INDEX_NAMES] + [n for n in universe if n not in INDEX_NAMES]
         universe = {n: universe[n] for n in keep[:MAX_CHAIN_NAMES]}
+    if ASTRO_MODE != "off" and not astro.AVAILABLE:
+        ops("Astro layer is OFF: pyswisseph is not installed.")
+    elif ASTRO_MODE != "off" and ASTRO_PLAN and alert_state.get("plan") != now_ist().date().isoformat():
+        try:
+            telegram(astro.plan_text(now_ist().date(), list(universe), ASTRO_BLOCK))
+            alert_state["plan"] = now_ist().date().isoformat()
+        except Exception as e:
+            log.warning("astro plan failed: %s", e)
     missing = [n for n in universe if n not in LOT_SIZE]
     if missing:
         log.warning("lot size unknown for %d underlyings (they cannot pass the %g-lot filter)", len(missing), MIN_LOTS)

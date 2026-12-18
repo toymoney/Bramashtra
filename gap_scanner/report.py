@@ -22,6 +22,8 @@ def main(path="data"):
             groups["shadow exit:" + r["reason"]].append(float(r["pnl_pct"]))
     for r in rows:
         v = float(r["pnl_pct"])
+        if r.get("astro_state"):
+            groups["astro:" + r["astro_state"]].append(v)      # allowed (sent) vs blocked (silent paper trade)
         groups["ALL"].append(v)
         groups["type:" + r["types"]].append(v)
         groups["exit:" + r["reason"]].append(v)
