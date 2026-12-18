@@ -44,6 +44,7 @@ class Harness:
         g.LOT_SIZE.clear(); g.LOT_SIZE["NIFTY"] = 75          # 5,000 units = 66 lots
         g.liq_score.clear()
         mp.setattr(g, "CONFIRM", False)               # confirmation has its own tests
+        mp.setattr(g, "ASTRO_MODE", "off")            # astro has its own tests (real clock would make others flaky)
         g.alert_state.update({"date": "", "n": 0, "last": 0.0})
         mp.setattr(g, "MIN_ALERT_GAP_SEC", 0)
         g.stats.update({"BUY": 0, "EXIT": 0})
