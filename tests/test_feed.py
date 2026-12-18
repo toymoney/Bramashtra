@@ -207,7 +207,8 @@ def test_single_weak_type_is_filtered_but_agreeing_types_pass(ex, monkeypatch):
     g.run_cycle(U, 3)
     assert ex.h.last.startswith("BUY NIFTY 24050 CE")
 
-def test_wide_spread_option_is_skipped(h):
+def test_wide_spread_option_is_skipped(h, monkeypatch):
+    monkeypatch.setattr(g, "MAX_SPREAD_PCT", 0.03)             # optional filter, off by default
     rows = make_chain(perturbs={(24050, "CE"): 0.85})
     c = rows[11]["call_options"]["market_data"]
     c["bid_price"], c["ask_price"] = c["ask_price"] * 0.90, c["ask_price"]     # ~10% wide

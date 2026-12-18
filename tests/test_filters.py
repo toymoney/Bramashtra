@@ -6,6 +6,12 @@ from test_feed import FakeExchange, U   # noqa: F401  (fixtures below reuse the 
 
 CHEAP = {(24050, "CE"): 0.85, (24050, "PE"): 1.15}
 
+@pytest.fixture(autouse=True)
+def strict_switches(monkeypatch):
+    """These tests cover the OPTIONAL filters, so switch them on (they are all off by default)."""
+    for k, v in (("MIN_LOTS", 3), ("LTP_BAND", 0.04), ("MAX_QUOTE_AGE_SEC", 20), ("EXIT_MIN_LOTS", 1)):
+        monkeypatch.setattr(g, k, v)
+
 def buy_with(h, **qty):
     QTY.update(qty)
     h.scan(make_chain()); h.scan(make_chain(perturbs=CHEAP))
@@ -120,3 +126,25 @@ def test_hot_names_are_capped_and_ranked_by_depth(monkeypatch):
     monkeypatch.setattr(g, "MAX_HOT", 2)
     assert g.select_due(u, 1) == ["NIFTY", "B", "C"]            # D illiquid, A below the cap
     assert set(g.select_due(u, g.COLD_EVERY)) == {"NIFTY", "B", "C", "A", "D"}   # cold names get their turn
+
+
+# ---------- defaults: ONLY the 7% gap filters entries ----------
+def test_all_optional_filters_are_off_by_default(monkeypatch):
+    for k, v in (("MIN_LOTS", 0), ("LTP_BAND", 0), ("MAX_QUOTE_AGE_SEC", 0), ("EXIT_MIN_LOTS", 0)):
+        monkeypatch.setattr(g, k, v)
+    assert g.MAX_SPREAD_PCT == 0 and g.MIN_OI == 0 and g.RV_FILTER is False and g.MAX_OPEN == 0
+    assert g.STRONG_GAP == 0 and g.MIN_GAP_SPREAD_MULT == 0 and g.CONFIRM is False and g.THRESHOLD == 0.07
+
+def test_thin_illiquid_option_still_alerts_when_filters_are_off(h, monkeypatch):
+    for k, v in (("MIN_LOTS", 0), ("LTP_BAND", 0), ("MAX_QUOTE_AGE_SEC", 0), ("EXIT_MIN_LOTS", 0)):
+        monkeypatch.setattr(g, k, v)
+    g.LOT_SIZE.clear()                                  # lot size unknown: irrelevant now
+    QTY.update(bid=1, ask=1)                            # one-unit depth
+    h.scan(make_chain()); h.scan(make_chain(perturbs=CHEAP))
+    assert len(h.msgs) == 1
+
+def test_below_seven_percent_is_still_filtered(h, monkeypatch):
+    for k, v in (("MIN_LOTS", 0), ("LTP_BAND", 0), ("MAX_QUOTE_AGE_SEC", 0)):
+        monkeypatch.setattr(g, k, v)
+    h.scan(make_chain()); h.scan(make_chain(perturbs={(24050, "CE"): 0.95}))
+    assert h.msgs == []

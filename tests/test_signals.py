@@ -36,7 +36,8 @@ def test_stale_quotes_after_spot_move(h, tmp_path):
     assert h.last.startswith("BUY NIFTY") and "SL next alert" in h.last
     assert "STALE" in [r for r in rows_of(tmp_path) if r["event"] == "BUY"][0]["types"]
 
-def test_extreme_iv_rv_suppresses_smile(h):
+def test_extreme_iv_rv_suppresses_smile(h, monkeypatch):
+    monkeypatch.setattr(g, "RV_FILTER", True)                 # optional, off by default
     h.rv = 0.05
     h.scan(make_chain())
     h.scan(make_chain(perturbs=CHEAP_CE))
