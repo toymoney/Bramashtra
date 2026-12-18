@@ -1,0 +1,26 @@
+symbol,listing_date,listing_time,hq_city
+# Starter file: listing dates are the NSE listing (first trade) dates I am confident about; listing_time defaults to 10:00 IST.
+# VERIFY before relying on them and ADD your own rows (symbol must match the Upstox underlying_symbol).
+# Symbols without a row get no stock-specific astro score (only the market-wide day/time score applies).
+TCS,2004-08-25,10:00,Mumbai
+NTPC,2004-11-05,10:00,New Delhi
+POWERGRID,2007-10-05,10:00,Gurugram
+COALINDIA,2010-11-04,10:00,Kolkata
+DMART,2017-03-21,10:00,Mumbai
+SBILIFE,2017-10-03,10:00,Mumbai
+ICICIGI,2017-09-27,10:00,Mumbai
+HDFCLIFE,2017-11-17,10:00,Mumbai
+ICICIPRULI,2016-09-29,10:00,Mumbai
+HAL,2018-03-28,10:00,Bengaluru
+BANDHANBNK,2018-03-27,10:00,Kolkata
+IRCTC,2019-10-14,10:00,New Delhi
+SBICARD,2020-03-16,10:00,Gurugram
+MAZDOCK,2020-10-12,10:00,Mumbai
+SONACOMS,2021-06-24,10:00,Gurugram
+NYKAA,2021-11-10,10:00,Mumbai
+LICI,2022-05-17,10:00,Mumbai
+DELHIVERY,2022-05-24,10:00,Gurugram
+JIOFIN,2023-08-21,10:00,Mumbai
+BAJAJHFL,2024-09-16,10:00,Pune
+HYUNDAI,2024-10-22,10:00,Gurugram
+SWIGGY,2024-11-13,10:00,Bengaluru

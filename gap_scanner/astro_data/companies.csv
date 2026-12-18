@@ -1,0 +1,235 @@
+symbol,name,sector,hq_city
+# Sector + HQ city per F&O underlying (from my own knowledge: verify / edit). Symbols must match Upstox underlying_symbol.
+BANKNIFTY,Nifty Bank,private_bank,Mumbai
+RELIANCE,Reliance Industries,oil_gas,Mumbai
+ONGC,Oil and Natural Gas Corporation,oil_gas,New Delhi
+IOC,Indian Oil Corporation,oil_gas,New Delhi
+BPCL,Bharat Petroleum,oil_gas,Mumbai
+HINDPETRO,Hindustan Petroleum,oil_gas,Mumbai
+OIL,Oil India,oil_gas,Duliajan
+GAIL,GAIL India,oil_gas,New Delhi
+IGL,Indraprastha Gas,oil_gas,New Delhi
+MGL,Mahanagar Gas,oil_gas,Mumbai
+PETRONET,Petronet LNG,oil_gas,New Delhi
+ATGL,Adani Total Gas,oil_gas,Ahmedabad
+GUJGASLTD,Gujarat Gas,oil_gas,Ahmedabad
+NTPC,NTPC,power,New Delhi
+POWERGRID,Power Grid Corporation,power,Gurugram
+TATAPOWER,Tata Power,power,Mumbai
+ADANIPOWER,Adani Power,power,Ahmedabad
+ADANIGREEN,Adani Green Energy,power,Ahmedabad
+ADANIENSOL,Adani Energy Solutions,power,Ahmedabad
+JSWENERGY,JSW Energy,power,Mumbai
+NHPC,NHPC,power,Faridabad
+SJVN,SJVN,power,Shimla
+CESC,CESC,power,Kolkata
+TORNTPOWER,Torrent Power,power,Ahmedabad
+NTPCGREEN,NTPC Green Energy,power,New Delhi
+PFC,Power Finance Corporation,psu_finance,New Delhi
+RECLTD,REC,psu_finance,New Delhi
+IRFC,Indian Railway Finance Corporation,psu_finance,New Delhi
+HUDCO,Housing and Urban Development Corporation,psu_finance,New Delhi
+IREDA,Indian Renewable Energy Development Agency,psu_finance,New Delhi
+SUZLON,Suzlon Energy,capital_goods,Pune
+INOXWIND,Inox Wind,capital_goods,Noida
+COALINDIA,Coal India,mining,Kolkata
+NMDC,NMDC,mining,Hyderabad
+VEDL,Vedanta,metals,Mumbai
+HINDALCO,Hindalco Industries,metals,Mumbai
+NATIONALUM,National Aluminium,metals,Bhubaneswar
+HINDZINC,Hindustan Zinc,metals,Udaipur
+HINDCOPPER,Hindustan Copper,metals,Kolkata
+JSWSTEEL,JSW Steel,steel,Mumbai
+TATASTEEL,Tata Steel,steel,Mumbai
+SAIL,Steel Authority of India,steel,New Delhi
+JINDALSTEL,Jindal Steel and Power,steel,New Delhi
+JSL,Jindal Stainless,steel,New Delhi
+APLAPOLLO,APL Apollo Tubes,steel,Noida
+LTIM,LTIMindtree,it,Mumbai
+TCS,Tata Consultancy Services,it,Mumbai
+INFY,Infosys,it,Bengaluru
+WIPRO,Wipro,it,Bengaluru
+HCLTECH,HCL Technologies,it,Noida
+TECHM,Tech Mahindra,it,Pune
+MPHASIS,Mphasis,it,Bengaluru
+PERSISTENT,Persistent Systems,it,Pune
+COFORGE,Coforge,it,Noida
+KPITTECH,KPIT Technologies,it,Pune
+TATAELXSI,Tata Elxsi,it,Bengaluru
+TATATECH,Tata Technologies,it,Pune
+OFSS,Oracle Financial Services Software,it,Mumbai
+CYIENT,Cyient,it,Hyderabad
+BSOFT,Birlasoft,it,Pune
+BHARTIARTL,Bharti Airtel,telecom,New Delhi
+IDEA,Vodafone Idea,telecom,Mumbai
+INDUSTOWER,Indus Towers,telecom,Gurugram
+TATACOMM,Tata Communications,telecom,Mumbai
+HFCL,HFCL,telecom,New Delhi
+ETERNAL,Eternal,internet,Gurugram
+ZOMATO,Zomato,internet,Gurugram
+SWIGGY,Swiggy,internet,Bengaluru
+NYKAA,Nykaa,internet,Mumbai
+PAYTM,Paytm,internet,Noida
+POLICYBZR,Policybazaar,internet,Gurugram
+NAUKRI,Naukri,internet,Noida
+DELHIVERY,Delhivery,logistics,Gurugram
+HDFCBANK,HDFC Bank,private_bank,Mumbai
+ICICIBANK,ICICI Bank,private_bank,Mumbai
+AXISBANK,Axis Bank,private_bank,Mumbai
+KOTAKBANK,Kotak Mahindra Bank,private_bank,Mumbai
+INDUSINDBK,IndusInd Bank,private_bank,Mumbai
+FEDERALBNK,Federal Bank,private_bank,Kochi
+IDFCFIRSTB,IDFC First Bank,private_bank,Mumbai
+AUBANK,AU Small Finance Bank,private_bank,Jaipur
+BANDHANBNK,Bandhan Bank,private_bank,Kolkata
+RBLBANK,RBL Bank,private_bank,Mumbai
+YESBANK,Yes Bank,private_bank,Mumbai
+SBIN,State Bank of India,psu_bank,Mumbai
+BANKBARODA,Bank of Baroda,psu_bank,Vadodara
+PNB,Punjab National Bank,psu_bank,New Delhi
+CANBK,Canara Bank,psu_bank,Bengaluru
+UNIONBANK,Union Bank of India,psu_bank,Mumbai
+BANKINDIA,Bank of India,psu_bank,Mumbai
+INDIANB,Indian Bank,psu_bank,Chennai
+BAJFINANCE,Bajaj Finance,nbfc,Pune
+BAJAJFINSV,Bajaj Finserv,nbfc,Pune
+CHOLAFIN,Cholamandalam Investment and Finance,nbfc,Chennai
+SHRIRAMFIN,Shriram Finance,nbfc,Mumbai
+MUTHOOTFIN,Muthoot Finance,nbfc,Kochi
+MANAPPURAM,Manappuram Finance,nbfc,Thrissur
+LICHSGFIN,LIC Housing Finance,nbfc,Mumbai
+PNBHOUSING,PNB Housing Finance,nbfc,New Delhi
+POONAWALLA,Poonawalla Fincorp,nbfc,Pune
+SBICARD,SBI Cards,nbfc,Gurugram
+ABCAPITAL,Aditya Birla Capital,nbfc,Mumbai
+M&MFIN,Mahindra and Mahindra Financial Services,nbfc,Mumbai
+LTF,L and T Finance,nbfc,Mumbai
+JIOFIN,Jio Financial Services,nbfc,Mumbai
+IIFL,IIFL Finance,nbfc,Thane
+ANGELONE,Angel One,exchange_fin,Mumbai
+BSE,BSE,exchange_fin,Mumbai
+MCX,Multi Commodity Exchange,exchange_fin,Mumbai
+CDSL,Central Depository Services,exchange_fin,Mumbai
+CAMS,Computer Age Management Services,exchange_fin,Chennai
+HDFCAMC,HDFC Asset Management,exchange_fin,Mumbai
+KFINTECH,KFin Technologies,exchange_fin,Hyderabad
+IEX,Indian Energy Exchange,exchange_fin,Noida
+SBILIFE,SBI Life Insurance,insurance,Mumbai
+HDFCLIFE,HDFC Life Insurance,insurance,Mumbai
+ICICIPRULI,ICICI Prudential Life Insurance,insurance,Mumbai
+ICICIGI,ICICI Lombard General Insurance,insurance,Mumbai
+LICI,Life Insurance Corporation of India,insurance,Mumbai
+MFSL,Max Financial Services,insurance,New Delhi
+MARUTI,Maruti Suzuki India,auto,New Delhi
+TATAMOTORS,Tata Motors,auto,Mumbai
+TMPV,Tata Motors Passenger Vehicles,auto,Mumbai
+M&M,Mahindra and Mahindra,auto,Mumbai
+BAJAJ-AUTO,Bajaj Auto,auto,Pune
+HEROMOTOCO,Hero MotoCorp,auto,New Delhi
+EICHERMOT,Eicher Motors,auto,New Delhi
+TVSMOTOR,TVS Motor,auto,Chennai
+ASHOKLEY,Ashok Leyland,auto,Chennai
+ESCORTS,Escorts Kubota,auto,Faridabad
+BOSCHLTD,Bosch,auto_parts,Bengaluru
+MOTHERSON,Samvardhana Motherson International,auto_parts,Noida
+BHARATFORG,Bharat Forge,auto_parts,Pune
+BALKRISIND,Balkrishna Industries,auto_parts,Mumbai
+APOLLOTYRE,Apollo Tyres,auto_parts,Gurugram
+EXIDEIND,Exide Industries,auto_parts,Kolkata
+UNOMINDA,Uno Minda,auto_parts,Gurugram
+TIINDIA,Tube Investments of India,auto_parts,Chennai
+SONACOMS,Sona BLW Precision Forgings,auto_parts,Gurugram
+SUNPHARMA,Sun Pharmaceutical Industries,pharma,Mumbai
+CIPLA,Cipla,pharma,Mumbai
+DRREDDY,Dr Reddys Laboratories,pharma,Hyderabad
+DIVISLAB,Divis Laboratories,pharma,Hyderabad
+LUPIN,Lupin,pharma,Mumbai
+AUROPHARMA,Aurobindo Pharma,pharma,Hyderabad
+ZYDUSLIFE,Zydus Lifesciences,pharma,Ahmedabad
+TORNTPHARM,Torrent Pharmaceuticals,pharma,Ahmedabad
+ALKEM,Alkem Laboratories,pharma,Mumbai
+GLENMARK,Glenmark Pharmaceuticals,pharma,Mumbai
+BIOCON,Biocon,pharma,Bengaluru
+MANKIND,Mankind Pharma,pharma,New Delhi
+LAURUSLABS,Laurus Labs,pharma,Hyderabad
+GRANULES,Granules India,pharma,Hyderabad
+SYNGENE,Syngene International,pharma,Bengaluru
+PPLPHARMA,Piramal Pharma,pharma,Mumbai
+APOLLOHOSP,Apollo Hospitals,healthcare,Chennai
+MAXHEALTH,Max Healthcare,healthcare,New Delhi
+FORTIS,Fortis Healthcare,healthcare,Gurugram
+HINDUNILVR,Hindustan Unilever,fmcg,Mumbai
+ITC,ITC,fmcg,Kolkata
+NESTLEIND,Nestle India,fmcg,Gurugram
+BRITANNIA,Britannia Industries,fmcg,Bengaluru
+DABUR,Dabur India,fmcg,Noida
+GODREJCP,Godrej Consumer Products,fmcg,Mumbai
+MARICO,Marico,fmcg,Mumbai
+COLPAL,Colgate Palmolive India,fmcg,Mumbai
+TATACONSUM,Tata Consumer Products,fmcg,Mumbai
+VBL,Varun Beverages,fmcg,Gurugram
+UNITDSPR,United Spirits,fmcg,Bengaluru
+PATANJALI,Patanjali Foods,fmcg,Indore
+JUBLFOOD,Jubilant Foodworks,hospitality,Noida
+TITAN,Titan Company,jewellery,Bengaluru
+KALYANKJIL,Kalyan Jewellers,jewellery,Thrissur
+TRENT,Trent,retail,Mumbai
+DMART,Avenue Supermarts,retail,Mumbai
+PAGEIND,Page Industries,textile,Bengaluru
+ABFRL,Aditya Birla Fashion and Retail,retail,Bengaluru
+ASIANPAINT,Asian Paints,paints,Mumbai
+BERGEPAINT,Berger Paints,paints,Kolkata
+PIDILITIND,Pidilite Industries,chemicals,Mumbai
+HAVELLS,Havells India,consumer_durables,Noida
+VOLTAS,Voltas,consumer_durables,Mumbai
+BLUESTARCO,Blue Star,consumer_durables,Mumbai
+CROMPTON,Crompton Greaves Consumer Electricals,consumer_durables,Mumbai
+DIXON,Dixon Technologies,consumer_durables,Noida
+PGEL,PG Electroplast,consumer_durables,Noida
+KAYNES,Kaynes Technology,consumer_durables,Mysuru
+POLYCAB,Polycab India,capital_goods,Mumbai
+KEI,KEI Industries,capital_goods,New Delhi
+SIEMENS,Siemens,capital_goods,Mumbai
+ABB,ABB India,capital_goods,Bengaluru
+CGPOWER,CG Power and Industrial Solutions,capital_goods,Mumbai
+CUMMINSIND,Cummins India,capital_goods,Pune
+BHEL,Bharat Heavy Electricals,capital_goods,New Delhi
+ASTRAL,Astral,capital_goods,Ahmedabad
+SUPREMEIND,Supreme Industries,capital_goods,Mumbai
+TITAGARH,Titagarh Rail Systems,capital_goods,Kolkata
+HAL,Hindustan Aeronautics,defence,Bengaluru
+BEL,Bharat Electronics,defence,Bengaluru
+BDL,Bharat Dynamics,defence,Hyderabad
+MAZDOCK,Mazagon Dock Shipbuilders,defence,Mumbai
+SOLARINDS,Solar Industries,defence,Nagpur
+LT,Larsen and Toubro,infra,Mumbai
+IRB,IRB Infrastructure Developers,infra,Mumbai
+NCC,NCC,infra,Hyderabad
+NBCC,NBCC India,infra,New Delhi
+RVNL,Rail Vikas Nigam,infra,New Delhi
+ADANIENT,Adani Enterprises,infra,Ahmedabad
+IRCTC,Indian Railway Catering and Tourism Corporation,hospitality,New Delhi
+CONCOR,Container Corporation of India,logistics,New Delhi
+ADANIPORTS,Adani Ports and SEZ,shipping_ports,Ahmedabad
+ULTRACEMCO,UltraTech Cement,cement,Mumbai
+GRASIM,Grasim Industries,cement,Mumbai
+AMBUJACEM,Ambuja Cements,cement,Ahmedabad
+ACC,ACC,cement,Mumbai
+SHREECEM,Shree Cement,cement,Kolkata
+DALBHARAT,Dalmia Bharat,cement,New Delhi
+DLF,DLF,realty,Gurugram
+GODREJPROP,Godrej Properties,realty,Mumbai
+OBEROIRLTY,Oberoi Realty,realty,Mumbai
+LODHA,Lodha Developers,realty,Mumbai
+PRESTIGE,Prestige Estates Projects,realty,Bengaluru
+PHOENIXLTD,Phoenix Mills,realty,Mumbai
+INDIGO,InterGlobe Aviation,aviation,Gurugram
+GMRAIRPORT,GMR Airports,aviation,New Delhi
+INDHOTEL,Indian Hotels Company,hospitality,Mumbai
+UPL,UPL,chemicals,Mumbai
+SRF,SRF,chemicals,Gurugram
+PIIND,PI Industries,chemicals,Udaipur
+DEEPAKNTR,Deepak Nitrite,chemicals,Vadodara
+AARTIIND,Aarti Industries,chemicals,Mumbai
+TATACHEM,Tata Chemicals,chemicals,Mumbai
+CHAMBLFERT,Chambal Fertilisers,fertilizers,Jaipur
