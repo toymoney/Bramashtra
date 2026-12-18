@@ -68,7 +68,13 @@ SL_FRACTION = 0.5
 IV_SL_DROP = 0.10         # SL if the option's bid IV falls 10% (relative) below its entry IV
 OPP_MIN_RICH = 0.02       # opposite leg must be >2% above its fair value to be "armed"
 OPP_TOL = 0.01            # opposite leg counts as converged within 1% of its fair
-TIME_STOP_SEC = 120
+TIME_STOP_SEC = float(os.environ.get("TIME_STOP_SEC", "300"))   # was 120 s: too short to act on
+# ---- time to act: hold BEFORE the entry alert and AFTER it ----
+ENTRY_HOLD_SEC = float(os.environ.get("ENTRY_HOLD_SEC", "20"))  # the gap must persist this long before the BUY alert ...
+ENTRY_MIN_OBS = int(os.environ.get("ENTRY_MIN_OBS", "2"))       # ... and be seen in at least this many consecutive cycles
+PENDING_RESET_SEC = 60                                          # a gap that disappears for this long starts over
+MIN_HOLD_SEC = float(os.environ.get("MIN_HOLD_SEC", "60"))      # no exit alert for this long after the BUY (time to enter)
+EMERGENCY_SL_PCT = float(os.environ.get("EMERGENCY_SL_PCT", "0.15"))   # ... except a fall of this much below entry
 GAP_CLOSED_MIN_SEC = 15
 COOLDOWN_SEC = 300
 MAX_OPEN = int(os.environ.get("MAX_OPEN", "0"))             # 0 = unlimited
@@ -132,7 +138,7 @@ log = logging.getLogger("gap")
 
 # ---------------- recording ----------------
 SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
-                 "sl", "pair", "astro_state", "astro_verdict", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
+                 "sl", "pair", "seen_s", "astro_state", "astro_verdict", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
 stats = {"BUY": 0, "EXIT": 0}
 
 def record(event, **kw):
@@ -521,6 +527,7 @@ def smile_normal(tabn, i, K, F):
 # ---------------- state ----------------
 open_signals, cooldown_until, liq_hot, next_due, snaps = {}, {}, {}, {}, {}
 liq_score = {}                                         # ATM top-of-book depth in lots (liquidity rank)
+pending = {}                                           # option key -> gap seen but not yet persistent
 alert_state = {"date": "", "n": 0, "last": 0.0, "plan": ""}        # daily alert cap + spacing
 last_S = {}                                            # last spot per underlying (window centring)
 live_state = {"seen": False, "last_change": 0.0}   # has any spot price actually moved this shift?
@@ -533,6 +540,10 @@ def evaluate_exit(s, q, opp_q, live_iv, live_fair, held):
     """Return (verb, code, detail) or None.  verb is 'TARGET HIT' or 'SL'.
     SL reasons: price/time, time stop, formula (fair < entry), IV drop, opposite leg converged / stopped."""
     bid, ask = q["bid"], q["ask"]
+    if held < MIN_HOLD_SEC:                       # you need time to enter: stay quiet, except a real collapse
+        if bid <= s["entry"] * (1 - EMERGENCY_SL_PCT):
+            return "SL", "SL emergency", "price fell sharply right after entry"
+        return None
     decay = max(0.0, 1 - held / TIME_STOP_SEC)
     sl_now = tick_down(s["entry"] - SL_FRACTION * (s["fair0"] - s["entry"]) * decay)
     if bid >= s["target"]:
@@ -540,6 +551,8 @@ def evaluate_exit(s, q, opp_q, live_iv, live_fair, held):
     if bid <= sl_now:
         return "SL", "SL price/time", "price/time stop"
     if held >= TIME_STOP_SEC:
+        if bid >= s["entry"]:
+            return "TIME EXIT", "TIME EXIT", "time stop at a profit"
         return "SL", "SL time stop", "time stop, gap did not close"
     if held < GAP_CLOSED_MIN_SEC:
         return None
@@ -568,6 +581,8 @@ def close_signal(key, s, name, res, bid, opp_q, held):
                  else f"SL ALERT: EXIT {s['label']} at market\nReason: {detail}")
     elif verb == "GAP CLOSED":
         telegram(f"GAP CLOSED: EXIT {s['label']} at {bid:.2f}")
+    elif verb == "TIME EXIT":
+        telegram(f"TIME EXIT: EXIT {s['label']} at {bid:.2f}")
     else:
         telegram(f"TARGET HIT: EXIT {s['label']} at {bid:.2f}")
     pnl = (bid - s["entry"]) / s["entry"] * 100 if bid else ""
@@ -779,6 +794,17 @@ def emit_signal(ctx):
     """Caps -> live confirmation -> open the trade -> record -> Telegram BUY alert."""
     best, name, S, F, T, r = ctx["best"], ctx["name"], ctx["S"], ctx["F"], ctx["T"], ctx["r"]
     q, K, cp, fair = best["q"], best["K"], best["cp"], best["fair"]
+    seen = 0.0
+    if ENTRY_HOLD_SEC > 0 or ENTRY_MIN_OBS > 1:   # hold: a gap that vanishes in seconds is not something you can enter
+        now, p = time.time(), pending.get(q["key"])
+        if p is None or now - p["last"] > PENDING_RESET_SEC:
+            pending[q["key"]] = {"name": name, "first": now, "last": now, "n": 1}
+            return False
+        p["last"], p["n"] = now, p["n"] + 1
+        seen = now - p["first"]
+        if seen < ENTRY_HOLD_SEC or p["n"] < ENTRY_MIN_OBS:
+            return False
+        pending.pop(q["key"], None)
     today = now_ist().date().isoformat()
     if alert_state["date"] != today:
         alert_state.update(date=today, n=0, last=0.0)
@@ -835,7 +861,7 @@ def emit_signal(ctx):
                               "astro_state": astro_state, "astro_score": ev["total"] if ev else "",
                               "astro_verdict": ev["verdict"] if ev else ""}
     ratio = ctx["ratio"]
-    record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry,
+    record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry, seen_s=round(seen, 1),
            astro_state=astro_state, astro_verdict=ev["verdict"] if ev else "",
            astro_score=ev["total"] if ev else "",
            astro_tags=("|".join(ev["tags"]) if ev else ""),
@@ -871,7 +897,10 @@ def scan(name, ukey):
 
 def select_due(universe, cycle_no):
     """Indices + open trades + the MAX_HOT most liquid names every cycle; everything else every COLD_EVERY-th."""
-    has_open = {s["name"] for s in open_signals.values()}
+    now = time.time()
+    for k in [k for k, v in pending.items() if now - v["last"] > PENDING_RESET_SEC]:
+        del pending[k]
+    has_open = {s["name"] for s in open_signals.values()} | {v["name"] for v in pending.values()}
     names = [n for n in universe if n in CONTRACTS]
     must = [n for n in names if n in INDEX_NAMES or n in has_open]
     hot = sorted((n for n in names if n not in must and liq_hot.get(n, True)),
