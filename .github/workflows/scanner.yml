@@ -55,10 +55,8 @@ jobs:
           MARKET_DAYS: "0,1,2,3,4,5"
           DATA_MODE: "quotes"        # batched market quotes (chain = old one-call-per-name mode)
           CYCLE_SEC: "10"            # one pass over all liquid names every ~10 s
-          ASTRO_MODE: "gate"         # off | tag (record only) | gate (block alerts when the astro score is bad)
-          ASTRO_BLOCK: "-2"          # gate: block when score <= this
-          MIN_LOTS: "3"              # best bid and best ask must each show this many lots
-          MAX_HOT: "60"              # most liquid names polled every cycle (API budget)
+          ASTRO_MODE: "select"       # off | tag (words in alert only) | gate (drop Avoid) | select (only Favourable)
+          MAX_HOT: "80"              # names polled every cycle (API budget); the rest every 30th cycle
           OPS_MESSAGES: "1"          # 0 = only BUY and SL alerts (no start / day-summary notices)
         run: python -u -m gap_scanner.scanner
 
