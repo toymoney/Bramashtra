@@ -115,7 +115,7 @@ def test_time_stop_at_a_profit_is_not_an_sl_alert(monkeypatch):
 
 def test_time_stop_at_a_loss_is_an_sl_alert():
     res = g.evaluate_exit(SIG, Q(99.0), None, 0.2, 100.0, held=g.TIME_STOP_SEC + 1)
-    assert res[0] == "SL" and res[1] == "SL time stop"
+    assert res[0] == "SL" and res[1] in ("SL price/time", "SL time stop")   # the stop has decayed to the entry price
 
 def test_time_exit_message(h):
     h.scan(make_chain()); h.scan(make_chain(perturbs=CHEAP))

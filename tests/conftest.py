@@ -72,3 +72,10 @@ def ex(h, monkeypatch):
     monkeypatch.setattr(g, "fetch_quotes", e.quotes)
     e.h = h
     return e
+
+
+@pytest.fixture(autouse=True)
+def no_holds(monkeypatch):
+    """Most tests want instant alerts / instant exits; the hold tests switch the holds back on themselves."""
+    monkeypatch.setattr(g, "ENTRY_HOLD_SEC", 0); monkeypatch.setattr(g, "ENTRY_MIN_OBS", 1)
+    monkeypatch.setattr(g, "MIN_HOLD_SEC", 0)

@@ -129,17 +129,20 @@ def test_verdict_thresholds():
     assert astro.verdict_of(1.0, -2, 1) == "Favourable" and astro.verdict_of(0.0, -2, 1) == "Neutral"
     assert astro.verdict_of(-2.0, -2, 1) == "Avoid" and astro.verdict_of(-5, -2, 1) == "Avoid"
 
-def test_alert_text_has_no_scores_or_plus_minus_points():
+def test_alert_text_has_no_scores_numbers_or_plus_minus_points():
     import re
     for sym in ("NTPC", "TATASTEEL", "BHARTIARTL", "SBIN", "SUNPHARMA", "NIFTY", "NOSUCHCO"):
-        for when in (at(2026, 12, 14, 9, 30), at(2026, 12, 15, 12, 5), at(2026, 12, 17, 14, 40), at(2026, 12, 18, 10, 10)):
-            line = astro.evaluate(sym, when)["line"]
-            assert line.startswith("Astro: ") and line.split(" - ")[0].split(": ")[1] in ("Favourable", "Neutral", "Avoid")
-            assert not re.search(r"[+\-]\d|\d\.\d|score|points", line), line
+        for cp, k in (("CE", 24050), ("PE", 1840)):
+            for when in (at(2026, 12, 14, 9, 30), at(2026, 12, 15, 12, 5), at(2026, 12, 17, 14, 40), at(2026, 12, 18, 10, 10)):
+                line = astro.evaluate(sym, when, cp=cp, strike=k, spot=k * 1.002, expiry="2026-12-29")["line"]
+                first = line.splitlines()[0]
+                assert first.startswith("Astro: ") and first.split(" - ")[0].split(": ")[1] in ("Favourable", "Neutral", "Avoid")
+                assert not re.search(r"\d|score|points|[+]", line), line
 
 def test_evaluate_keeps_numeric_parts_for_the_records_only():
     e = astro.evaluate("NTPC", at(2026, 12, 14, 11, 0))
-    parts = e["panchang"] + e["planets"] + e["time"] + e["stock"] + e["sector"] + e["name"] + e["location"]
+    parts = (e["panchang"] + e["planets"] + e["time"] + e["stock"] + e["sector"] + e["name"] + e["location"]
+             + e["strike"] + e["expiry"])
     assert e["total"] == pytest.approx(parts, abs=0.02) and e["tags"]
 
 def test_sun_related_company_follows_the_suns_strength():
@@ -156,15 +159,17 @@ def test_sun_related_company_follows_the_suns_strength():
 def test_plan_text_is_in_words():
     import re
     txt = astro.plan_text(dt.date(2026, 12, 14), ["TCS", "SWIGGY", "NTPC", "SBIN", "TATASTEEL", "BHARTIARTL"])
-    for key in ("ASTRO PLAN", "Strong planets", "Favoured sectors", "Best times", "Avoid times"):
+    for key in ("ASTRO PLAN", "Strong planets", "Market mood", "calls favoured", "puts favoured", "Best times", "Avoid times"):
         assert key in txt
     assert not re.search(r"\(\s*[+-]\d", txt)                   # no "(+2)" style scores anywhere
 
 # ---------------- scanner integration ----------------
 CHEAP = {(24050, "CE"): 0.85, (24050, "PE"): 1.15}
 def fake_eval(verdict, total=0.0):
-    def ev(name, when=None, lo=-2.0, hi=1.0):
-        return {"total": total, "verdict": verdict, "tags": ["x"], "short": "Sun strong for power sector",
+    def ev(name, when=None, lo=-2.0, hi=1.0, **kw):
+        ev.kw = kw
+        return {"total": total, "verdict": verdict, "direction": "bullish", "align": "supports",
+                "tags": ["x"], "short": "Sun strong for power sector",
                 "line": f"Astro: {verdict} - Sun strong for power sector; Labh time"}
     return ev
 def rows_of(tmp_path):
@@ -252,3 +257,103 @@ def test_weak_single_signal_and_many_alerts_are_allowed(h):
     g.open_signals.clear(); g.cooldown_until.clear()
     h.scan(make_chain(S=24090, frozen_spot=24000))
     assert len(h.msgs) >= 2                                                   # no daily cap, no spacing
+
+
+# ---------------- option-aware analysis: call vs put ----------------
+def pair(sym="NTPC", when=None, **kw):
+    when = when or at(2026, 12, 14, 12, 52)
+    ce = astro.evaluate(sym, when, cp="CE", strike=360, spot=361, expiry="2026-12-30", **kw)
+    pe = astro.evaluate(sym, when, cp="PE", strike=360, spot=361, expiry="2026-12-30", **kw)
+    return ce, pe
+
+def test_a_call_and_a_put_are_never_both_supported():
+    for sym in ("NTPC", "TCS", "GODREJPROP", "SBIN", "BHARTIARTL", "MARUTI"):
+        for d in range(14, 20):
+            for hh in (10, 12, 14):
+                ce, pe = pair(sym, at(2026, 12, d, hh, 5))
+                assert not (ce["align"] == "supports" and pe["align"] == "supports")
+                assert ce["direction"] == pe["direction"]
+
+def test_option_that_goes_against_the_reading_is_never_favourable():
+    seen = {"opposes": 0, "supports": 0}
+    for sym in ("NTPC", "TCS", "GODREJPROP", "SBIN", "BHARTIARTL", "MARUTI", "SUNPHARMA"):
+        for d in range(14, 22):
+            for hh in (10, 12, 14):
+                for e in pair(sym, at(2026, 12, d, hh, 5)):
+                    if e["align"] == "opposes":
+                        assert e["verdict"] != "Favourable"; seen["opposes"] += 1
+                    if e["align"] == "supports":
+                        seen["supports"] += 1
+    assert seen["opposes"] > 0 and seen["supports"] > 0
+
+def test_require_align_demands_active_support():
+    n_plain = n_strict = 0
+    for sym in ("NTPC", "TCS", "GODREJPROP", "SBIN", "BHARTIARTL", "MARUTI", "SUNPHARMA", "ITC"):
+        for d in range(14, 22):
+            for e in pair(sym, at(2026, 12, d, 11, 5)):
+                n_plain += e["verdict"] == "Favourable"
+            for e in pair(sym, at(2026, 12, d, 11, 5), require_align=True):
+                n_strict += e["verdict"] == "Favourable"
+                if e["verdict"] == "Favourable":
+                    assert e["align"] == "supports"
+    assert 0 < n_strict <= n_plain
+
+def test_direction_follows_the_sector_planet():
+    # a very strong sector planet pushes the reading bullish, a very weak one bearish
+    bull = astro.market_direction({"Moon": (100.0, 13), "Mercury": (10.0, 1.0)},
+                                  {"tithi": 5, "nak": 7}, "Jupiter")
+    bear = astro.market_direction({"Moon": (300.0, 13), "Mercury": (10.0, -1.0)},
+                                  {"tithi": 20, "nak": 8}, "Saturn")
+    assert bull[0] > 0 > bear[0] and astro.direction_label(bull[0] * 2) == "bullish"
+    assert astro.direction_label(bear[0] * 2) == "bearish" and astro.direction_label(0.2) == "mixed"
+
+def test_strike_expiry_and_moneyness_are_described_in_words():
+    st = {p: 1.0 for p in astro.STRENGTH_PLANETS}
+    assert astro.score_strike(24050, st)[1].startswith("strike ruled by Moon")       # 2+4+0+5+0 = 11 -> 2
+    assert astro.score_strike(None, st) == (0.0, "")
+    assert "expiry on a Wednesday" in astro.score_expiry("2026-12-30")[1]
+    assert astro.moneyness_word("CE", 100, 101) == "at the money"
+    assert astro.moneyness_word("CE", 90, 100) == "in the money" and astro.moneyness_word("PE", 90, 100) == "out of the money"
+
+def test_astro_text_for_an_option_has_the_expected_sections():
+    e = astro.evaluate("NTPC", at(2026, 12, 14, 12, 52), cp="PE", strike=360, spot=361, expiry="2026-12-30")
+    labels = [l.split(":")[0] for l in e["line"].splitlines()]
+    assert labels[0] == "Astro" and {"Sector", "Mood", "Time", "Place", "Title", "Option"} <= set(labels)
+    assert "put" in e["line"].splitlines()[0]
+
+def test_scanner_passes_the_option_to_the_astro_layer(h, monkeypatch):
+    seen = {}
+    def ev(name, when=None, lo=-2.0, hi=1.0, **kw):
+        seen.update(kw)
+        return {"total": 3, "verdict": "Favourable", "direction": "bullish", "align": "supports", "tags": [],
+                "short": "x", "line": "Astro: Favourable - supports this call"}
+    monkeypatch.setattr(g, "ASTRO_MODE", "select"); monkeypatch.setattr(g.astro, "evaluate", ev); go(h)
+    assert seen["cp"] == "CE" and seen["strike"] == 24050 and seen["require_align"] is True
+    assert seen["expiry"] == "2026-12-19" and seen["spot"] == 24000
+
+def test_direction_is_recorded_for_analysis(h, monkeypatch, tmp_path):
+    def ev(name, when=None, lo=-2.0, hi=1.0, **kw):
+        return {"total": 3, "verdict": "Favourable", "direction": "bullish", "align": "supports", "tags": [],
+                "short": "x", "line": "Astro: Favourable - supports this call"}
+    monkeypatch.setattr(g, "ASTRO_MODE", "select"); monkeypatch.setattr(g.astro, "evaluate", ev); go(h)
+    assert [r for r in rows_of(tmp_path) if r["event"] == "BUY"][0]["astro_direction"] == "bullish/supports"
+
+# ---------------- calls and puts must be judged on equal terms ----------------
+def test_bullish_and_bearish_readings_are_balanced():
+    import random
+    random.seed(11)
+    astro._load()
+    syms = list(astro._companies); base = dt.datetime(2026, 1, 5, tzinfo=IST)
+    n = bull = bear = fav_ce = fav_pe = 0
+    for _ in range(500):
+        when = base + dt.timedelta(days=random.randint(0, 360), hours=random.choice((9, 10, 11, 12, 13, 14)),
+                                   minutes=random.choice((0, 15, 30, 45)))
+        if when.weekday() == 6:
+            continue
+        sym = random.choice(syms); n += 1
+        ce = astro.evaluate(sym, when, cp="CE", strike=1000, spot=1001, expiry="2026-12-31", require_align=True)
+        pe = astro.evaluate(sym, when, cp="PE", strike=1000, spot=1001, expiry="2026-12-31", require_align=True)
+        bull += ce["direction"] == "bullish"; bear += ce["direction"] == "bearish"
+        fav_ce += ce["verdict"] == "Favourable"; fav_pe += pe["verdict"] == "Favourable"
+    assert 0.20 <= bull / n <= 0.35 and 0.20 <= bear / n <= 0.35        # neither side dominates
+    assert fav_pe > 0 and 0.6 <= fav_ce / fav_pe <= 1.8                   # puts are not starved
