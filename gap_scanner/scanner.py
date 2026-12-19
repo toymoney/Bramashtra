@@ -127,6 +127,7 @@ ASTRO_MODE = os.environ.get("ASTRO_MODE", "select")         # off | tag (words i
 ASTRO_BLOCK = float(os.environ.get("ASTRO_BLOCK", "-2"))   # verdict "Avoid" when the internal score is <= this
 ASTRO_MIN = float(os.environ.get("ASTRO_MIN", "1"))        # verdict "Favourable" when the internal score is >= this
 ASTRO_PLAN = os.environ.get("ASTRO_PLAN", "1") == "1"      # one pre-market plan message per day
+ASTRO_REQUIRE_ALIGN = os.environ.get("ASTRO_REQUIRE_ALIGN", "1") == "1"   # call needs a bullish reading, put a bearish one
 ASTRO_TAG = os.environ.get("ASTRO_TAG", "1") == "1"        # add a words-only astro line to BUY alerts
 OPS_MESSAGES = os.environ.get("OPS_MESSAGES", "1") == "1"   # start / day-summary / paused notices        # keep running day after day (VPS/Docker)
 
@@ -138,7 +139,7 @@ log = logging.getLogger("gap")
 
 # ---------------- recording ----------------
 SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
-                 "sl", "pair", "seen_s", "astro_state", "astro_verdict", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
+                 "sl", "pair", "seen_s", "astro_state", "astro_verdict", "astro_direction", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
 stats = {"BUY": 0, "EXIT": 0}
 
 def record(event, **kw):
@@ -848,7 +849,8 @@ def emit_signal(ctx):
     ev, astro_state = None, ""
     if ASTRO_MODE != "off" and astro.AVAILABLE:
         try:
-            ev = astro.evaluate(name, now_ist(), ASTRO_BLOCK, ASTRO_MIN)
+            ev = astro.evaluate(name, now_ist(), ASTRO_BLOCK, ASTRO_MIN, cp=cp, strike=K, spot=S,
+                                expiry=ctx["expiry"], require_align=ASTRO_REQUIRE_ALIGN)
             bad = (ASTRO_MODE == "gate" and ev["verdict"] == "Avoid") or \
                   (ASTRO_MODE == "select" and ev["verdict"] != "Favourable")
             astro_state = "blocked" if bad else "allowed"
@@ -863,6 +865,7 @@ def emit_signal(ctx):
     ratio = ctx["ratio"]
     record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry, seen_s=round(seen, 1),
            astro_state=astro_state, astro_verdict=ev["verdict"] if ev else "",
+           astro_direction=(ev.get("direction", "") + "/" + ev.get("align", "")) if ev else "",
            astro_score=ev["total"] if ev else "",
            astro_tags=("|".join(ev["tags"]) if ev else ""),
            fair=round(fair, 2), target=target, sl=sl, gap_pct=round(gap * 100, 2),

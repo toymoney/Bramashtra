@@ -9,6 +9,9 @@ Inputs   : Swiss Ephemeris (sidereal / Lahiri), NSE location (BKC, Mumbai), comp
            (gap_scanner/astro_data/company_profiles.csv, cities.csv).
 Also     : sector <-> planet matching (a strong Sun favours power / oil & gas / PSU companies, etc.), the company's
            name (numerology + name nakshatra) and its HQ location (Disha Shool + local muhurta at the HQ city).
+Options  : each option is analysed as a call or a put: the day's astro DIRECTION for that company (market mood +
+           sector planet + the company's own Moon balas) must support the option (bullish -> CE, bearish -> PE),
+           plus the strike's ruling planet and the expiry day's character.
 Alerts   : shown in WORDS only (Favourable / Neutral / Avoid + reasons); numeric scores exist only in the CSV records.
 Scores   : panchang (tithi, nakshatra class, yoga, karana, Sarvartha Siddhi, Panchak)
            + planets (Mercury retrograde, Moon with Saturn / Rahu-Ketu / Jupiter, Moon sign dignity)
@@ -396,6 +399,76 @@ def score_name(symbol, moon, strengths):
         words.append("name star friendly today" if b > 0 else "name star unfriendly today" if b < 0 else "")
     return s, tags, ", ".join(w for w in words if w)
 
+def name_bala(symbol, moon):
+    nm = company_name(symbol)
+    nn = name_nakshatra(nm) if nm else None
+    return _bala(moon, nn[0], nn[1], "name")[0] if nn else 0.0
+
+def market_direction(P, pan, hora_lord):
+    """Market-wide mood from the Moon and the hour: >0 leans bullish, <0 leans bearish."""
+    d, words = 0.0, []
+    if pan["tithi"] <= 15:
+        d += 0.5; words.append("waxing Moon")
+    else:
+        d -= 0.5; words.append("waning Moon")
+    cls = NAK_CLASS[pan["nak"]]
+    if cls in ("kshipra", "mridu", "chara"):
+        d += 0.5
+    elif cls in ("tikshna", "ugra"):
+        d -= 0.5
+    if hora_lord in ("Jupiter", "Venus", "Mercury", "Moon"):
+        d += 0.5; words.append(f"{hora_lord} hora (supportive)")
+    elif hora_lord in ("Saturn", "Mars"):
+        d -= 0.5; words.append(f"{hora_lord} hora (pressure)")
+    if P["Mercury"][1] < 0:
+        d -= 0.5; words.append("Mercury retrograde")
+    if P["Moon"][0] >= 293 + 1 / 3:
+        d -= 0.5; words.append("Panchak")
+    return d, words
+
+# The raw sector and company terms lean positive (more "good" than "bad" houses, taras and day-lord bonuses), which
+# made puts almost never qualify. They are centred on the mean measured over 400 random company/day/time samples
+# so that bullish and bearish readings are about equally frequent (tests/test_astro.py checks the balance).
+DIR_SECTOR_CENTER = 0.70
+DIR_STOCK_CENTER = 0.46
+DIR_THRESHOLD = 0.8
+
+def direction_label(d, thr=None):
+    thr = DIR_THRESHOLD if thr is None else thr
+    return "bullish" if d >= thr else "bearish" if d <= -thr else "mixed"
+
+def score_strike(strike, strengths):
+    if not strike:
+        return 0.0, ""
+    n = sum(int(c) for c in str(int(strike)))
+    while n > 9:
+        n = sum(int(c) for c in str(n))
+    planet = NUMBER_PLANET.get(n)
+    if planet in strengths:
+        return 0.25 * strengths[planet], f"strike ruled by {planet} ({strength_word(strengths[planet])})"
+    return 0.0, ""
+
+def score_expiry(expiry):
+    """Character of the option's expiry day (panchang + planets at 15:00 IST on that date)."""
+    if not expiry:
+        return 0.0, ""
+    d = dt.date.fromisoformat(str(expiry)[:10])
+    t = dt.datetime(d.year, d.month, d.day, 15, 0, tzinfo=IST)
+    P = planets(t)
+    pan = panchang(P["Sun"][0], P["Moon"][0])
+    v = score_panchang(pan, d.weekday(), P["Moon"][0])[0] + score_planets(P)[0]
+    mood = "supportive" if v >= 1.0 else "uneasy" if v <= -1.0 else "average"
+    return 0.3 * v, f"expiry on a {d:%A} ({DAY_LORD[d.weekday()]} day) looks {mood}"
+
+def moneyness_word(cp, strike, spot):
+    if not strike or not spot:
+        return ""
+    gap = (strike - spot) / spot
+    if abs(gap) <= 0.01:
+        return "at the money"
+    itm = (strike < spot) if cp == "CE" else (strike > spot)
+    return "in the money" if itm else "out of the money"
+
 def hq_of(symbol):
     _load()
     sym = symbol.upper()
@@ -442,9 +515,12 @@ def time_words(t, dp):
             bits.append(f"{nm} (avoid)")
     return bits
 
-def evaluate(symbol, when=None, lo=-2.0, hi=1.0):
-    """Astro assessment of `symbol` at `when`. Returns numeric parts (for the CSV records) and a words-only
-    `line` for the alert; the verdict is Favourable / Neutral / Avoid relative to thresholds hi / lo."""
+def evaluate(symbol, when=None, lo=-2.0, hi=1.0, cp=None, strike=None, spot=None, expiry=None,
+             require_align=False):
+    """Analyse `symbol` (and, if given, the specific option: cp = CE/PE, strike, expiry) at `when`.
+    Numeric parts are returned for the CSV records; `line` is the words-only text for the alert.
+    Verdict: Favourable / Neutral / Avoid. A call needs a bullish reading, a put a bearish one; an option that
+    goes against the reading can never be Favourable (and with require_align it must actively be supported)."""
     if not AVAILABLE:
         raise RuntimeError("pyswisseph is not installed")
     _load()
@@ -462,13 +538,50 @@ def evaluate(symbol, when=None, lo=-2.0, hi=1.0):
     s6, t6, w_name = score_name(symbol, moon, strengths)
     s7, t7, w_loc = score_location(symbol, when)
     s4, t4 = score_stock(symbol, moon)
-    total = round(s1 + s2 + s3 + s4 + s5 + s6 + s7, 2)
+    hora = next((l for a, b, l in dp["hora"] if a <= when < b), None)
+    d_mkt, w_mood = market_direction(P, pan, hora)
+    d_total = d_mkt + 0.6 * (s5 - DIR_SECTOR_CENTER) + 0.6 * (s4 + s6 - DIR_STOCK_CENTER)
+    mood = direction_label(d_total)
+    align, align_pts = "neutral", 0.0
+    if cp:
+        if (cp == "CE" and mood == "bullish") or (cp == "PE" and mood == "bearish"):
+            align, align_pts = "supports", 1.5
+        elif (cp == "CE" and mood == "bearish") or (cp == "PE" and mood == "bullish"):
+            align, align_pts = "opposes", -2.5
+    s8, w_strike = score_strike(strike, strengths)
+    s9, w_exp = score_expiry(expiry)
+    if cp:
+        # timing / place quality is the same for both sides; the company's own strength counts FOR a call and
+        # AGAINST a put (a weak sector supports a put), so calls and puts are judged on equal terms
+        quality = s1 + s2 + s3 + s7 + s8 + s9
+        total = round(quality + align_pts + (1 if cp == "CE" else -1) * d_total, 2)
+    else:
+        total = round(s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9, 2)
     verdict = verdict_of(total, lo, hi)
+    if verdict == "Favourable" and (align == "opposes" or (require_align and cp and align != "supports")):
+        verdict = "Neutral"
     day_words = [f"Moon in {NAK[pan['nak']]}"] + (["Sarvartha Siddhi"] if pan["nak"] in SARVARTHA[wd] else [])
-    parts = [w for w in (w_sector, ", ".join(time_words(when, dp)), w_loc, w_name, ", ".join(day_words)) if w]
-    return {"total": total, "verdict": verdict, "panchang": s1, "planets": s2, "time": s3, "stock": s4,
-            "sector": s5, "name": s6, "location": s7, "tags": t1 + t2 + t3 + t4 + t5 + t6 + t7,
-            "short": "; ".join(parts), "line": f"Astro: {verdict} - " + "; ".join(parts[:4])}
+    side = {"CE": "call", "PE": "put"}.get(cp, "")
+    if cp and align == "supports":
+        head = f"supports this {side} ({mood} reading for this company today)"
+    elif cp and align == "opposes":
+        head = f"goes against this {side} ({mood} reading for this company today)"
+    else:
+        head = f"no clear direction ({mood} reading)" if cp else f"{mood} reading"
+    money = moneyness_word(cp, strike, spot)
+    lines = [f"Astro: {verdict} - {head}"]
+    lean = lambda v: "leans bullish" if v >= 0.5 else "leans bearish" if v <= -0.5 else "neutral"
+    title_txt = w_name + (f" ({lean(s4 + s6 - DIR_STOCK_CENTER)})" if (w_name or s4) else "")
+    for label, text in (("Sector", f"{w_sector} ({lean(s5 - DIR_SECTOR_CENTER)})" if w_sector else ""),
+                        ("Mood", ", ".join(w_mood + day_words) + f" ({lean(d_mkt)})"),
+                        ("Time", ", ".join(time_words(when, dp))), ("Place", w_loc), ("Title", title_txt),
+                        ("Option", "; ".join(x for x in (money, w_strike, w_exp) if x))):
+        if text:
+            lines.append(f"{label}: {text}")
+    return {"total": total, "verdict": verdict, "direction": mood, "align": align,
+            "panchang": s1, "planets": s2, "time": s3, "stock": s4, "sector": s5, "name": s6, "location": s7,
+            "strike": s8, "expiry": s9, "tags": t1 + t2 + t3 + t4 + t5 + t6 + t7,
+            "short": "; ".join(lines[1:]), "line": "\n".join(lines)}
 
 def _windows(scores, label_ok):
     """Collapse [(time, score)] into contiguous windows where label_ok(score)."""
@@ -504,6 +617,7 @@ def plan_text(date, symbols=(), block=-2.0, minimum=1.0, top=6):
     sec = {k: max(-3, min(3, st[a] + 0.5 * st.get(b, 0))) for k, (a, b) in _sectors.items()}
     fav_sec = [sector_nice(k) for k, v in sorted(sec.items(), key=lambda x: -x[1]) if v >= 1.25][:5]
     bad_sec = [sector_nice(k) for k, v in sorted(sec.items(), key=lambda x: x[1]) if v <= -1.0][:4]
+    d_mkt, _w = market_direction(P, pan, None)
     close = dt.datetime(date.year, date.month, date.day, 15, 15, tzinfo=IST)
     fmt = lambda w: f"{w[0]:%H:%M}-{min(w[1] + dt.timedelta(minutes=5), close):%H:%M}"
     best = sorted(_windows(market, lambda x: x >= 2.0), key=lambda w: -(w[1] - w[0]).total_seconds())[:3]
@@ -511,7 +625,9 @@ def plan_text(date, symbols=(), block=-2.0, minimum=1.0, top=6):
     lines = [f"ASTRO PLAN {date:%a %d-%b-%Y}",
              f"Day: Moon in {NAK[pan['nak']]}; {pan['paksha']} paksha" + ("; Sarvartha Siddhi" if pan["nak"] in SARVARTHA[date.weekday()] else ""),
              "Strong planets: " + (", ".join(strong) or "none") + ("  |  Weak: " + ", ".join(weak) if weak else ""),
-             "Favoured sectors: " + (", ".join(fav_sec) or "none") + ("  |  Avoid: " + ", ".join(bad_sec) if bad_sec else ""),
+             f"Market mood: {direction_label(d_mkt * 2)}",
+             "Strong sectors (calls favoured): " + (", ".join(fav_sec) or "none"),
+             "Weak sectors (puts favoured): " + (", ".join(bad_sec) or "none"),
              "Best times: " + (", ".join(fmt(w) for w in best) or "no standout window"),
              "Avoid times: " + (", ".join(fmt(w) for w in avoid) or "none")]
     ranked = []
