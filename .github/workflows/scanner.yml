@@ -56,6 +56,11 @@ jobs:
           DATA_MODE: "quotes"        # batched market quotes (chain = old one-call-per-name mode)
           CYCLE_SEC: "10"            # one pass over all liquid names every ~10 s
           ASTRO_MODE: "select"       # off | tag (words in alert only) | gate (drop Avoid) | select (only Favourable)
+          ASTRO_REQUIRE_ALIGN: "1"   # a call needs a bullish reading, a put a bearish one
+          ENTRY_HOLD_SEC: "20"       # the gap must persist this long (and in >= 2 cycles) before the BUY alert
+          ENTRY_MIN_OBS: "2"
+          MIN_HOLD_SEC: "60"         # no exit alert for 60 s after the BUY (time to enter), except an emergency stop
+          TIME_STOP_SEC: "300"       # time stop (was 120 s)
           MAX_HOT: "80"              # names polled every cycle (API budget); the rest every 30th cycle
           OPS_MESSAGES: "1"          # 0 = only BUY and SL alerts (no start / day-summary notices)
         run: python -u -m gap_scanner.scanner
