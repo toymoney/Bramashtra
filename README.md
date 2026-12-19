@@ -47,6 +47,83 @@ Now (`DATA_MODE=quotes`):
   state, so a shift handover does not reset the count. If a 429 still happens: >= 20 s back-off, one notice per 30 min.
 * Every alert is recorded with `quote_age_s`, `spot_age_s`, `fetch_ms` and `chain_ask`.
 
+## Time to enter (entry hold + exit hold)
+Live results showed gaps closing within the same minute as the BUY alert (PRESTIGE bought and TARGET HIT both at
+12:53), which no human can trade. Two holds fix that:
+* **Entry hold:** a gap must persist for `ENTRY_HOLD_SEC=20` seconds and be seen in at least `ENTRY_MIN_OBS=2` cycles
+  before the BUY alert is sent. A quote that flickers for a few seconds never alerts. Names with a gap being confirmed
+  are polled every cycle. The CSV column `seen_s` shows how long each gap had persisted.
+* **Exit hold:** no exit alert for `MIN_HOLD_SEC=60` seconds after the BUY, so you have time to enter. The one
+  exception is an emergency stop if the bid falls `EMERGENCY_SL_PCT=15%` below the entry. After the hold the usual
+  exit rules apply, and the time stop is now `TIME_STOP_SEC=300` (was 120).
+* A time stop that closes **at a profit** is now `TIME EXIT: EXIT ...` (before it was printed as an SL ALERT).
+Set `ENTRY_HOLD_SEC=0 ENTRY_MIN_OBS=1 MIN_HOLD_SEC=0` to get the old instant behaviour.
+Trade-off: the alert arrives 20-30 s later and gaps that close faster than that are no longer alerted.
+
+## Alert filter
+**The only entry filter is the 7% gap** (fair value vs ask, from a SMILE or STALE signal; PARITY only confirms).
+Everything else is OFF by default and can be switched back on in `scanner.yml`:
+`MIN_LOTS` (3-lot bid/ask size), `MAX_SPREAD_PCT`, `MIN_OI`, `LTP_BAND`, `MAX_QUOTE_AGE_SEC`, `RV_FILTER`,
+`STRONG_GAP`, `MIN_GAP_SPREAD_MULT`, `CONFIRM`, `MAX_ALERTS_PER_DAY`, `MIN_ALERT_GAP_SEC`, `MAX_OPEN`.
+Still in place: a quote needs a bid and an ask to be priced at all, one alert per underlying at a time, a 5-minute
+cooldown per option after an exit, and the honest exit labels. `MAX_HOT=80` only decides how often a name is polled
+(API budget); it never blocks an alert. With the size/last-price protections off, an orphan one-lot quote can again
+produce an alert at a price you cannot get.
+
+## Astrology (`gap_scanner/astro.py`) - every option analysed, shown in words
+**No evidence supports it.** The 7% gap does not depend on it. It is a transparent, switchable rule set; blocked
+signals are still followed as silent paper trades so your records show whether it helps.
+
+Each option that passes the 7% gap is analysed **as a call or a put**, at the moment of the signal:
+* **Direction:** a reading of bullish / bearish / mixed for *that company today*, from the market mood (waxing or
+  waning Moon, Moon nakshatra, benefic or malefic hora, Mercury retrograde, Panchak), the sector's planet (a strong
+  karaka leans bullish, a weak one bearish) and the company's own Moon balas (listing chart and name star).
+  A **call must be supported by a bullish reading and a put by a bearish one.** An option that goes against the
+  reading can never be Favourable. Each part is marked "leans bullish / bearish / neutral" so you can see the pull.
+* **Time and place:** Rahu Kaal, Yamaganda, Gulika, Abhijit, Choghadiya, hora, panchang quality, the HQ city's
+  direction against the weekday's Disha Shool and the HQ's local muhurta.
+* **Title:** name numerology (ruling planet and its strength today) and name star.
+* **Option:** moneyness, the strike's ruling planet, and the character of the expiry day.
+
+Example alert (words only; the CSV keeps the numbers):
+```
+BUY GODREJPROP 1840 PE at 36.00
+Target 38.85 , SL next alert
+Astro: Favourable - supports this put (bearish reading for this company today)
+Sector: Mars strong for realty sector (leans bullish)
+Mood: waning Moon, Mars hora (pressure), Moon in Magha (leans bearish)
+Time: Shubh time, Yamaganda (avoid)
+Place: HQ Mumbai (same city as NSE)
+Title: name ruled by Rahu (moderate) (neutral)
+Option: at the money; strike ruled by Rahu (moderate); expiry on a Tuesday (Mars day) looks uneasy
+```
+`ASTRO_MODE`: `select` (default: only **Favourable** is sent) | `gate` (drop only **Avoid**) | `tag` (never block, just
+add the words) | `off`. `ASTRO_REQUIRE_ALIGN=1` (default) means Favourable needs an actively supporting reading;
+set 0 to also allow "mixed" readings. `ASTRO_TAG=0` removes the astro text. `ASTRO_MIN` / `ASTRO_BLOCK` are the
+internal thresholds. The pre-market **ASTRO PLAN** lists strong planets, market mood, strong sectors (calls favoured),
+weak sectors (puts favoured), best/avoid times and favoured/avoid companies.
+
+Calibration: the company and sector terms lean positive, which first made puts almost never qualify, so they are
+centred. In a 1,500-sample check the reading was bullish 27%, bearish 27%, mixed 46%; with `select` + alignment about
+21% of calls and 16% of puts came out Favourable. `tests/test_astro.py` keeps calls and puts balanced.
+Compare `astro:allowed` and `astro:blocked` in `python -m gap_scanner.report data` before trusting it.
+
+**Data to check:** `companies.csv` (sector, HQ city for ~230 F&O names) is from my own knowledge; verify and edit.
+Add listing dates to `company_profiles.csv` for the listing-chart part on more names.
+
+## Time to enter (entry hold + exit hold)
+Live results showed gaps closing within the same minute as the BUY alert (PRESTIGE bought and TARGET HIT both at
+12:53), which no human can trade. Two holds fix that:
+* **Entry hold:** a gap must persist for `ENTRY_HOLD_SEC=20` seconds and be seen in at least `ENTRY_MIN_OBS=2` cycles
+  before the BUY alert is sent. A quote that flickers for a few seconds never alerts. Names with a gap being confirmed
+  are polled every cycle. The CSV column `seen_s` shows how long each gap had persisted.
+* **Exit hold:** no exit alert for `MIN_HOLD_SEC=60` seconds after the BUY, so you have time to enter. The one
+  exception is an emergency stop if the bid falls `EMERGENCY_SL_PCT=15%` below the entry. After the hold the usual
+  exit rules apply, and the time stop is now `TIME_STOP_SEC=300` (was 120).
+* A time stop that closes **at a profit** is now `TIME EXIT: EXIT ...` (before it was printed as an SL ALERT).
+Set `ENTRY_HOLD_SEC=0 ENTRY_MIN_OBS=1 MIN_HOLD_SEC=0` to get the old instant behaviour.
+Trade-off: the alert arrives 20-30 s later and gaps that close faster than that are no longer alerted.
+
 ## Alert filter
 **The only entry filter is the 7% gap** (fair value vs ask, from a SMILE or STALE signal; PARITY only confirms).
 Everything else is OFF by default and can be switched back on in `scanner.yml`:
