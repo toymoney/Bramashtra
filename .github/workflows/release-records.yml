@@ -15,7 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: pip install --quiet pillow requests
       - env:
+          TG: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SEAL_CHAT_ID: ${{ secrets.SEAL_CHAT_ID }}
+          SITE_URL: "bramashtra.bramashtra.workers.dev"
           GITHUB_TOKEN: ${{ github.token }}
           RECORDS_KEY: ${{ secrets.RECORDS_KEY }}
           RELEASE_DAYS: "30"

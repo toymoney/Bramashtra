@@ -90,6 +90,7 @@ jobs:
           RISK_RULES: "1"            # one trade at a time, stop after a target, pause 0-2 days after 2 stop-losses
           # --- seals + quiet public logs ---
           SEAL_CHAT_ID: ${{ secrets.SEAL_CHAT_ID }}   # public Telegram channel, e.g. @bramashtra_seals
+          SITE_URL: "bramashtra.bramashtra.workers.dev"   # printed on the sealed cards
           LOG_LEVEL: "WARNING"       # the public Actions log must not show today's trades
         run: python -u -m gap_scanner.scanner
 

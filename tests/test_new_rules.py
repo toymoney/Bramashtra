@@ -111,7 +111,7 @@ def test_pause_lengths_vary(monkeypatch):
 def test_seals_chain_and_verify(h, monkeypatch, tmp_path):
     posted = []
     s = seal.Sealer(str(tmp_path), chat_id="@chan")
-    monkeypatch.setattr(s, "_post", lambda text: posted.append(text) or str(len(posted)))
+    monkeypatch.setattr(s, "_post", lambda text, image=None: posted.append(text) or str(len(posted)))
     monkeypatch.setattr(g, "SEALER", s)
     go(h); close_all(h, True)
     rows = rows_of(tmp_path)
@@ -128,7 +128,7 @@ def test_seals_chain_and_verify(h, monkeypatch, tmp_path):
     assert (s2.seq, s2.prev) == (2, prev)
 
 def test_tampering_breaks_the_seal(tmp_path):
-    s = seal.Sealer(str(tmp_path), chat_id="@chan"); s._post = lambda t: "1"
+    s = seal.Sealer(str(tmp_path), chat_id="@chan"); s._post = lambda t, image=None: "1"
     s.seal({"ts": "2026-12-28T09:42:00+05:30", "event": "BUY", "pnl_pct": ""})
     line = open(glob.glob(str(tmp_path / "seals_*.jsonl"))[0]).read().splitlines()[0]
     digest = open(tmp_path / "chain.txt").read().split()[2]

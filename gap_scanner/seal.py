@@ -18,6 +18,11 @@ import secrets
 
 import requests
 
+try:
+    from . import cards
+except ImportError:                       # run as a plain script
+    import cards
+
 log = logging.getLogger("gap")
 GENESIS = "0" * 64
 
@@ -52,8 +57,16 @@ class Sealer:
             day = str(row.get("ts", ""))[:10] or self.now().date().isoformat()
             with open(os.path.join(self.data_dir, f"seals_{day}.jsonl"), "a", encoding="utf-8") as f:
                 f.write(line + "\n")
-            stamp = self.now().strftime("%Y-%m-%d %H:%M:%S IST")
-            msg_id = self._post(f"Bramashtra seal #{seq}\n{stamp}\n{digest}")
+            now = self.now()
+            stamp = now.strftime("%Y-%m-%d %H:%M:%S IST")
+            opens = (now + dt.timedelta(days=30)).strftime("%d %b %Y").lstrip("0")
+            card = None
+            try:
+                card = cards.sealed_card(seq, now.strftime("%d %b %Y, %H:%M:%S IST").lstrip("0"), digest, opens,
+                                         os.environ.get("SITE_URL", ""))
+            except Exception as e:                 # a card is decoration: the text seal still goes out
+                log.warning("seal card failed: %s", e)
+            msg_id = self._post(f"Bramashtra seal #{seq}\n{stamp}\n{digest}\nOpens on {opens}", card)
             with open(self.chain_path, "a") as f:
                 f.write(f"{seq} {self.now().isoformat(timespec='seconds')} {digest} {msg_id or '-'}\n")
             self.seq, self.prev = seq, digest
@@ -62,13 +75,18 @@ class Sealer:
             log.warning("seal failed: %s", e)
             return ""
 
-    def _post(self, text):
+    def _post(self, text, image=None):
         if self.dry or not self.bot:
             print("[SEAL]\n" + text, flush=True)
             return ""
         try:
-            r = requests.post(f"https://api.telegram.org/bot{self.bot}/sendMessage",
-                              json={"chat_id": self.chat, "text": text}, timeout=10).json()
+            if image:
+                r = requests.post(f"https://api.telegram.org/bot{self.bot}/sendPhoto",
+                                  data={"chat_id": self.chat, "caption": text},
+                                  files={"photo": ("seal.png", image, "image/png")}, timeout=20).json()
+            else:
+                r = requests.post(f"https://api.telegram.org/bot{self.bot}/sendMessage",
+                                  json={"chat_id": self.chat, "text": text}, timeout=10).json()
             return str(r.get("result", {}).get("message_id", "")) if r.get("ok") else ""
         except Exception as e:
             log.warning("seal post failed: %s", e)
