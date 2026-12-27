@@ -134,3 +134,11 @@ def test_tampering_breaks_the_seal(tmp_path):
     digest = open(tmp_path / "chain.txt").read().split()[2]
     forged = line.replace('"BUY"', '"EXIT"')
     assert hashlib.sha256((seal.GENESIS + "\n" + forged).encode()).hexdigest() != digest
+
+def test_late_start_after_session_stops_quietly(h, monkeypatch, tmp_path):
+    out = tmp_path / "gh_out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(g, "session_over", lambda: True)
+    monkeypatch.setattr(g, "build_universe", lambda: (_ for _ in ()).throw(AssertionError("should not run")))
+    g.run_session()
+    assert h.msgs == [] and out.read_text() == "continue=false\n"

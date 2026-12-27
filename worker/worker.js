@@ -13,8 +13,13 @@
    The website itself is served by this worker straight from the repo's docs/ folder (main branch, or
    SITE_FALLBACK_REF until docs/ is on main), so a change on GitHub is live within 5 minutes. It needs no settings:
    the bot's username is read from Telegram, and the webhook is connected by itself on the first visit.
+     GH_TOKEN        secret  GitHub fine-grained token, this repo only, "Actions: Read and write" (starts the scanner)
+     SCANNER_REPO    text    repo with the scanner workflow (default toymoney/Bramashtra)
    Binding: KV namespace -> variable name DB
-   Cron trigger: 30 10 * * *   (16:00 IST daily report)
+   Cron triggers (UTC):
+     40 3 * * 1-5   09:10 IST  start the scanner workflow (GitHub's own scheduler can run hours late)
+     55 3 * * 1-5   09:25 IST  check it is running; if not, start it again and tell the admin on Telegram
+     30 10 * * *    16:00 IST  daily sign-up report
 */
 
 const CODE_TTL = 900;                 // a sign-in link is valid 15 minutes
@@ -38,7 +43,9 @@ export default {
     }
   },
   async scheduled(event, env) {
-    await dailyReport(env);
+    if (event.cron === "40 3 * * 1-5") await startScanner(env, false);
+    else if (event.cron === "55 3 * * 1-5") await startScanner(env, true);
+    else await dailyReport(env);
   },
 };
 
@@ -201,6 +208,34 @@ async function dailyReport(env) {
   await tg(env, "sendMessage", { chat_id: env.ADMIN_CHAT_ID,
     text: `Bramashtra daily report\nTotal accounts: ${total}\nNew in last 24 h: ${fresh.length}` +
       (lines.length ? "\n" + lines.join("\n") : "") });
+}
+
+/* ---------- scanner start (GitHub Actions) ---------- */
+async function gh(env, method, path, body) {
+  const r = await fetch("https://api.github.com" + path, { method, body: body && JSON.stringify(body),
+    headers: { authorization: "Bearer " + env.GH_TOKEN, accept: "application/vnd.github+json",
+      "user-agent": "bramashtra-worker", "x-github-api-version": "2022-11-28" } });
+  return { ok: r.ok, status: r.status, data: r.status === 204 ? null : await r.json().catch(() => null) };
+}
+async function notifyAdmin(env, text) {
+  if (env.BOT_TOKEN && env.ADMIN_CHAT_ID) await tg(env, "sendMessage", { chat_id: env.ADMIN_CHAT_ID, text });
+}
+async function startScanner(env, check) {
+  if (!env.GH_TOKEN) {
+    if (check) await notifyAdmin(env, "Scanner auto-start is off: add the GH_TOKEN secret to the bramashtra worker.");
+    return;
+  }
+  const repo = env.SCANNER_REPO || "toymoney/Bramashtra";
+  const wf = `/repos/${repo}/actions/workflows/scanner.yml`;
+  if (check) {
+    const day = new Date().toISOString().slice(0, 10);
+    const runs = await gh(env, "GET", `${wf}/runs?created=>=${day}T03:00:00Z&per_page=20`);
+    const live = runs.ok && (runs.data.workflow_runs || []).some((r) => ["queued", "in_progress", "waiting", "pending"].includes(r.status));
+    if (live) return;
+  }
+  const d = await gh(env, "POST", `${wf}/dispatches`, { ref: "main", inputs: { dry_run: "false" } });
+  if (!d.ok) await notifyAdmin(env, `Couldn't start the scanner (GitHub said ${d.status}). Check the GH_TOKEN secret.`);
+  else if (check) await notifyAdmin(env, "The scanner wasn't running at 09:25, so I started it now.");
 }
 
 /* ---------- helpers ---------- */

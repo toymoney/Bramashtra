@@ -1115,6 +1115,15 @@ def daily_summary():
 
 def run_session():
     started = time.time()
+    if session_over() and not DAEMON:
+        # a start that arrives after market hours (GitHub's scheduler can be hours late): stop quietly,
+        # no Telegram messages and no next shift
+        log.warning("started after the session (%s IST): nothing to do", now_ist().strftime("%a %H:%M"))
+        gh_out = os.environ.get("GITHUB_OUTPUT")
+        if gh_out:
+            with open(gh_out, "a") as f:
+                f.write("continue=false\n")
+        return
     universe = build_universe()
     watch = os.environ.get("WATCHLIST")
     if watch:
