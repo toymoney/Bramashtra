@@ -44,8 +44,8 @@ def test_size_also_decides_which_names_are_hot(h):
     assert g.liq_hot["NIFTY"] is True and g.liq_score["NIFTY"] > 3
 
 # ---------- no price filter ----------
-def test_there_is_no_minimum_premium_filter():
-    assert not hasattr(g, "MIN_PREMIUM")
+def test_minimum_premium_filter_is_off_by_default():
+    assert g.MIN_PREMIUM == 0
 
 def test_cheap_option_can_alert(h):
     """A Rs 4-5 option is not excluded by any price rule (spread, size and gap rules still apply)."""

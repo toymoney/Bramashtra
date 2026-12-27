@@ -1,4 +1,33 @@
-# option-gap-alert
+# option-gap-alert (Bramashtra)
+
+## Setup after the Dec 2026 update: add these secrets once
+
+**Settings → Secrets and variables → Actions → New repository secret**
+
+| Secret | Value | What it does |
+| --- | --- | --- |
+| `BIRTH_DATE` | `1989-09-13` | your birth date, for alerts filtered by your own chart |
+| `BIRTH_TIME` | `10:50` | your birth time (IST) |
+| `RECORDS_KEY` | any long random text, kept safe | encrypts today's records in this public repo until they are 30 days old |
+| `SEAL_CHAT_ID` | `@your_public_channel` | public Telegram channel for the seals; add your scanner bot to it as an admin |
+
+Birth details stay in secrets, never in the code, because this repository is public.
+
+## What the update changed
+
+* **Far fewer alerts.** The quality filters are on again: at least 3 lots at the best bid and ask, spread at most 3%,
+  last trade within 4% of the quote, gap at least 3x the spread, two signal types agreeing or a gap of at least 10%,
+  premium at least Rs 5, and one signal per stock per day.
+* **Your own chart.** `ASTRO_PERSONAL=select`: an alert is sent only when, at that moment, both Tara Bala and Chandra
+  Bala from your birth Moon (Dhanishta nakshatra, Makara rashi) are favourable. Every alert shows the reading. The
+  company-level astrology now only adds words (`ASTRO_MODE=tag`). No study shows either predicts prices.
+* **Risk rules on sent alerts.** One trade at a time. A target ends the day. After two stop-losses in a day, alerts pause
+  for 0 to 2 days (random length) with a message saying so. Signals that are not sent are still recorded as paper trades.
+* **Records fixed.** Each shift now continues the day's file instead of overwriting it.
+* **Seals and quiet logs.** Every recorded BUY / EXIT is sealed in the public channel at once; records are published
+  30 days later (`release-records` workflow). The public Actions log no longer shows trades (`LOG_LEVEL=WARNING`).
+* **Website** in `docs/` (free chart replay, sign-up through Telegram, seal checks). Setup: [docs/SETUP.md](docs/SETUP.md).
+
 
 Scans NSE/BSE index and stock option chains through the Upstox API, looks for ATM±2 options whose ask is
 >= 7% below model fair value, and sends **only BUY alerts** to Telegram:

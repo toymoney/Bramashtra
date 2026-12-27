@@ -51,6 +51,7 @@ class Harness:
         mp.setattr(g, "MIN_ALERT_GAP_SEC", 0)
         g.stats.update({"BUY": 0, "EXIT": 0})
         mp.setattr(g, "STATE_FILE", str(tmp / "state" / "state.json"))
+        mp.setattr(g, "RISK_FILE", str(tmp / "state" / "risk.json"))
         g.live_state.update({"seen": True, "last_change": __import__("time").time()})  # pretend market is live
     def scan(self, rows):
         self.rows = rows

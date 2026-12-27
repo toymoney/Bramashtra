@@ -1,0 +1,22 @@
+name: release-records
+
+# Every day: publish in plain text each day of records that is at least 30 days old.
+# Before that, the records sit encrypted on the `records` branch and only their seals are public.
+on:
+  schedule:
+    - cron: "15 11 * * *"     # 16:45 IST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RECORDS_KEY: ${{ secrets.RECORDS_KEY }}
+          RELEASE_DAYS: "30"
+        run: bash scripts/release_records.sh

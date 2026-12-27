@@ -198,7 +198,7 @@ def test_select_blocks_neutral_and_avoid_but_tracks_them_silently(h, monkeypatch
     assert h.msgs == []
     ex = [r for r in rows_of(tmp_path) if r["event"] == "EXIT"][0]
     assert ex["astro_state"] == "blocked" and float(ex["pnl_pct"]) > 0
-    assert "Astro-blocked (not sent): 1 signals" in g.daily_summary()
+    assert "Not sent (recorded as paper trades): 1 signals" in g.daily_summary()
 
 def test_gate_drops_only_avoid(h, monkeypatch):
     monkeypatch.setattr(g, "ASTRO_MODE", "gate")
