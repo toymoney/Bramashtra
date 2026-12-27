@@ -61,9 +61,22 @@ def test_shift_end_requests_handover_quietly(monkeypatch, h, tmp_path):
     assert not any("stopped" in m.lower() or "summary" in m.lower() for m in h.msgs)
 
 def test_session_end_sends_summary_and_stops_chain(monkeypatch, h, tmp_path):
-    out = _run(monkeypatch, h, tmp_path, 15, 20, runtime=0)
-    assert "continue=false" in out
+    # the last shift is running when 15:15 passes: day summary, no next shift
+    clock = iter([dt.datetime(2026, 12, 14, 15, 14, tzinfo=g.IST)] * 3)
+    monkeypatch.setattr(g, "now_ist", lambda: next(clock, dt.datetime(2026, 12, 14, 15, 20, tzinfo=g.IST)))
+    out = tmp_path / "gh_out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(g, "MAX_RUNTIME_MIN", 0)
+    monkeypatch.setattr(g, "build_universe", lambda: {"NIFTY": "k"})
+    monkeypatch.setattr(g.time, "sleep", lambda s: None)
+    h.rows = make_chain()
+    g.run_session()
+    assert "continue=false" in out.read_text()
     assert any(m.startswith("Day summary") for m in h.msgs)
+
+def test_start_after_session_end_is_silent(monkeypatch, h, tmp_path):
+    out = _run(monkeypatch, h, tmp_path, 16, 6, runtime=0)      # GitHub's schedule arriving hours late
+    assert "continue=false" in out and h.msgs == []
 
 def test_first_shift_announces_start(monkeypatch, h, tmp_path):
     _run(monkeypatch, h, tmp_path, 10, 0, runtime=0.0005)

@@ -1,13 +1,16 @@
 name: scanner
 
-# Live run, Mon-Sat, 09:15-15:15 IST. No dry run on schedule.
+# Live run, Mon-Fri, 09:15-15:15 IST. No dry run on schedule.
 # The day is run as chained ~110-minute shifts (GitHub's hard limit per job is 6 h):
 #   each shift hands over to the next one by itself and passes along open signals.
+# START: the Cloudflare Worker `bramashtra` starts this workflow at 09:10 IST and checks at 09:25 IST
+#   (GitHub's own scheduler ran up to 7 hours late in Dec 2026). The schedules below are only a backup;
+#   a start that arrives after 15:15 stops at once without any message.
 on:
   schedule:
-    - cron: "45 3 * * 1-6"    # 09:15 IST  start of day
-    - cron: "15 6 * * 1-6"    # 11:45 IST  backup, only matters if the chain broke
-    - cron: "15 8 * * 1-6"    # 13:45 IST  backup
+    - cron: "40 3 * * 1-5"    # 09:10 IST  backup start
+    - cron: "15 6 * * 1-5"    # 11:45 IST  backup, only matters if the chain broke
+    - cron: "15 8 * * 1-5"    # 13:45 IST  backup
   workflow_dispatch:
     inputs:
       dry_run:
@@ -59,7 +62,7 @@ jobs:
           MAX_RUNTIME_MIN: "110"
           SESSION_START: "09:15"
           SESSION_END: "15:15"
-          MARKET_DAYS: "0,1,2,3,4,5"
+          MARKET_DAYS: "0,1,2,3,4"
           DATA_MODE: "quotes"        # batched market quotes (chain = old one-call-per-name mode)
           CYCLE_SEC: "10"            # one pass over all liquid names every ~10 s
           ASTRO_MODE: "tag"          # off | tag (words in alert only) | gate (drop Avoid) | select (only Favourable)
