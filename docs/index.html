@@ -549,8 +549,12 @@ BRAMASHTRA</a>
       if (!list.length) {
         var first = rows.filter(function (r) { return r.event === "BUY"; }).map(function (r) { return r.ts; }).sort()[0];
         var opens = first ? new Date(new Date(first).getTime() + C.MIN_AGE_DAYS * 864e5) : null;
+        var d2 = function (d) { return d.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }); };
+        var sealOpens = rec.chainStart ? new Date(rec.chainStart.getTime() + C.MIN_AGE_DAYS * 864e5) : null;
         $("emptyBox").textContent = opens
-          ? "No signal is 30 days old yet. Your replay fills in from " + opens.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) + ", and grows every day after."
+          ? "Your chart is ready. Trades appear here once they are 30 days old, so every result you see is final and can't be edited. " +
+            "The first trades open on " + d2(opens) + (sealOpens ? ", and the first sealed capsules on " + d2(sealOpens) : "") +
+            ". Until then, start Module 1 of the course below, or join our Telegram channel to watch capsules being sealed live."
           : "The scanner has no recorded signals yet.";
         $("tableBox").classList.add("hidden");
         return;
