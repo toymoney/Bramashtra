@@ -216,6 +216,11 @@ BRAMASHTRA</a>
 <div class="tablebox hidden" id="tableBox">
 <table><thead><tr><th>Date</th><th>Option</th><th>Signal</th><th>Your chart</th><th>Tara</th><th>Result %</th><th>Exit</th><th>Proof</th></tr></thead><tbody id="tbody"></tbody></table>
 </div>
+<details class="hidden" id="legacyBox" style="border:1px solid var(--line);border-radius:10px;padding:0 16px">
+<summary id="legacySum" style="font-size:15px"></summary>
+<p style="color:var(--mute);margin:0 0 12px;font-size:14px">These trades were recorded by an older version of the scanner: before the quality filters were switched on, with only part of each day saved, and before sealing began, so they can't be checked against public seals. They are shown for completeness and are not part of the numbers above.</p>
+<div class="tablebox" style="margin:0 0 16px"><table><thead><tr><th>Date</th><th>Option</th><th>Signal</th><th>Your chart</th><th>Tara</th><th>Result %</th><th>Exit</th></tr></thead><tbody id="tbodyOld"></tbody></table></div>
+</details>
 </div>
 
 </div>
@@ -373,7 +378,11 @@ BRAMASHTRA</a>
         var rows = [];
         res[0].forEach(function (t) { rows = rows.concat(Replay.parseCSV(t)); });
         var chain = {};
-        res[2].split("\n").forEach(function (ln) { var p = ln.trim().split(/\s+/); if (p.length >= 3) chain[+p[0]] = { seal: p[2], msg: p[3] }; });
+        var chainStart = null;
+        res[2].split("\n").forEach(function (ln) {
+          var p = ln.trim().split(/\s+/);
+          if (p.length >= 3) { chain[+p[0]] = { seal: p[2], msg: p[3] }; if (+p[0] === 1) chainStart = new Date(p[1]); }
+        });
         var checks = [];
         res[1].forEach(function (t) {
           t.split("\n").forEach(function (line) {
@@ -383,7 +392,7 @@ BRAMASHTRA</a>
             checks.push(sha256(prev + "\n" + line).then(function (h) {
               var c = chain[o.seq];
               return { key: o.row.ts + "|" + o.row.event + "|" + o.row.label, seq: o.seq, ok: !!c && c.seal === h,
-                msg: c && c.msg, row: o.row };
+                msg: c && c.msg, seal: c && c.seal, row: o.row };
             }));
           });
         });
@@ -396,7 +405,7 @@ BRAMASHTRA</a>
           var seen = r2[0].map(function (c) { return c.seq; }), top = Math.max.apply(null, seen.concat([0]));
           var lo = Math.min.apply(null, seen.concat([top])), missing = 0;
           for (var q = lo; q <= top; q++) if (seen.indexOf(q) < 0 && chain[q]) missing++;
-          records = { rows: rows, proof: proof, rule: rule, missing: missing };
+          records = { rows: rows, proof: proof, rule: rule, missing: missing, chainStart: chainStart };
           return records;
         });
       });
@@ -421,58 +430,79 @@ BRAMASHTRA</a>
         return;
       }
       var r = Replay.replay(nat, list);
-      var nOk = 0, nSealed = 0;
+      var nOk = 0;
       r.rows.forEach(function (x) {
         var t = x.trade, b = rec.proof[t.buyTs + "|BUY|" + t.label], e = rec.proof[t.exitTs + "|EXIT|" + t.label];
         if (!b && !e) { x.proof = null; return; }
         // both seals must check out AND the numbers shown must be the sealed numbers
         var same = b && e && +b.row.entry === t.entry && +e.row.pnl_pct === t.pnl && +e.row.exit_px === t.exit
           && e.row.reason === t.reason;
-        x.proof = { ok: !!(b && e && b.ok && e.ok && same), seq: (b || e).seq, msg: (b || e).msg };
-        nSealed++; if (x.proof.ok) nOk++;
+        var s0 = b || e;
+        x.proof = { ok: !!(b && e && b.ok && e.ok && same), seq: s0.seq, msg: s0.msg, seal: s0.seal || "" };
+        if (x.proof.ok) nOk++;
       });
-      say($("proofLine"), nSealed
-        ? nOk + " of " + nSealed + " sealed trades match their public seal" + (nOk === nSealed ? " ✓" : " — " + (nSealed - nOk) + " do not")
-          + (list.length > nSealed ? " · " + (list.length - nSealed) + " older trades were recorded before sealing began" : "")
-        : "These trades were recorded before sealing began, so they have no seal.", nSealed && nOk < nSealed ? "err" : "");
+      // the main record = sealed trades only; older unsealed trades are listed apart, clearly labelled
+      var sealed = r.rows.filter(function (x) { return x.proof; }), older = r.rows.filter(function (x) { return !x.proof; });
+      function pick(rows, want) { return Replay.stats(rows.filter(function (x) { return want === null || x.picked === want; }).map(function (x) { return x.trade; })); }
+      var st = { picked: pick(sealed, true), skipped: pick(sealed, false), all: pick(sealed, null) };
+      var opensOn = rec.chainStart ? new Date(rec.chainStart.getTime() + C.MIN_AGE_DAYS * 864e5) : null;
+      var dfmt = function (d) { return d.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }); };
+      if (sealed.length) {
+        say($("proofLine"), nOk + " of " + sealed.length + " trades match their public seal" +
+          (nOk === sealed.length ? " ✓" : " — " + (sealed.length - nOk) + " do not"), nOk < sealed.length ? "err" : "");
+      } else {
+        say($("proofLine"), "No sealed trade is 30 days old yet." + (opensOn ? " The sealed record opens on " + dfmt(opensOn) + "." : ""));
+      }
       if (rec.missing) {
         $("proofLine").textContent += " · " + rec.missing + " public seals have no opened trade (records missing)";
         $("proofLine").className = "msg err";
       }
       if (rec.rule) {
-        var after = r.rows.filter(function (x) { return x.picked && x.trade.when >= rec.rule.when; }).map(function (x) { return x.trade; });
-        var sa = Replay.stats(after);
+        var sa = Replay.stats(sealed.filter(function (x) { return x.picked && x.trade.when >= rec.rule.when; }).map(function (x) { return x.trade; }));
         $("proofLine").textContent += " · Chart rule sealed " + rec.rule.when.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
           + (sa.n ? "; your picks since then: " + fmt(sa) + " over " + sa.n + " trades" : "; no picks since then yet");
       }
-      var lost = r.picked.n ? 100 - r.picked.win : 0;
-      $("lossBox").classList.toggle("hidden", !(r.picked.n >= 10 && lost > 40));
-      [["sPick", r.picked], ["sSkip", r.skipped], ["sAll", r.all]].forEach(function (p) {
+      var lost = st.picked.n ? 100 - st.picked.win : 0;
+      $("lossBox").classList.toggle("hidden", !(st.picked.n >= 10 && lost > 40));
+      [["sPick", st.picked], ["sSkip", st.skipped], ["sAll", st.all]].forEach(function (p) {
         $(p[0]).textContent = fmt(p[1]); $(p[0]).className = "v" + (p[1].n && p[1].avg < 0 ? " neg" : "");
         $(p[0] + "2").textContent = sub(p[1]);
       });
-      var tb = $("tbody"); tb.textContent = "";
-      r.rows.slice().reverse().forEach(function (x) {
-        var t = x.trade, tr = document.createElement("tr");
-        [t.when.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }), t.label, t.types,
-          null, x.taraName, null, t.reason, null].forEach(function (v, i) {
-          var td = document.createElement("td");
-          if (i === 3) { var s = document.createElement("span"); s.className = "tag" + (x.picked ? " pick" : ""); s.textContent = x.picked ? "Picked" : "Not picked"; td.appendChild(s); }
-          else if (i === 5) { td.className = "num " + (t.pnl > 0 ? "pos" : "neg"); td.textContent = (t.pnl > 0 ? "+" : "") + t.pnl.toFixed(2); }
-          else if (i === 7) {
-            if (!x.proof) td.textContent = "—";
-            else if (!x.proof.ok) { td.textContent = "✗ #" + x.proof.seq; td.className = "neg"; }
-            else if (x.proof.msg && x.proof.msg !== "-") {
-              var a = document.createElement("a"); a.href = "https://t.me/" + C.SEAL_CHANNEL + "/" + x.proof.msg;
-              a.target = "_blank"; a.rel = "noopener"; a.textContent = "✓ #" + x.proof.seq; td.appendChild(a);
-            } else td.textContent = "✓ #" + x.proof.seq;
-          }
-          else td.textContent = v;
-          tr.appendChild(td);
+      function fill(tbody, rows, withProof) {
+        tbody.textContent = "";
+        rows.slice().reverse().forEach(function (x) {
+          var t = x.trade, tr = document.createElement("tr");
+          var cells = [t.when.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }), t.label, t.types,
+            null, x.taraName, null, t.reason];
+          if (withProof) cells.push(null);
+          cells.forEach(function (v, i) {
+            var td = document.createElement("td");
+            if (i === 3) { var sp = document.createElement("span"); sp.className = "tag" + (x.picked ? " pick" : ""); sp.textContent = x.picked ? "Picked" : "Not picked"; td.appendChild(sp); }
+            else if (i === 5) { td.className = "num " + (t.pnl > 0 ? "pos" : "neg"); td.textContent = (t.pnl > 0 ? "+" : "") + t.pnl.toFixed(2); }
+            else if (i === 7) {
+              var label = (x.proof.ok ? "✓ #" : "✗ #") + x.proof.seq + (x.proof.seal ? " · " + x.proof.seal.slice(0, 8) : "");
+              if (!x.proof.ok) { td.textContent = label; td.className = "neg"; }
+              else if (x.proof.msg && x.proof.msg !== "-") {
+                var a = document.createElement("a"); a.href = "https://t.me/" + C.SEAL_CHANNEL + "/" + x.proof.msg;
+                a.target = "_blank"; a.rel = "noopener"; a.className = "mono"; a.textContent = label;
+                a.title = "Open the Telegram post from that moment and check that its code starts with " + x.proof.seal.slice(0, 8);
+                td.appendChild(a);
+              } else td.textContent = label;
+            }
+            else td.textContent = v;
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
         });
-        tb.appendChild(tr);
-      });
-      $("emptyBox").classList.add("hidden"); $("tableBox").classList.remove("hidden");
+      }
+      fill($("tbody"), sealed, true);
+      fill($("tbodyOld"), older, false);
+      var so = Replay.stats(older.map(function (x) { return x.trade; }));
+      $("legacySum").textContent = "Older trades, before sealing began: " + so.n + " trades · " + (so.n ? fmt(so) + " average · " + so.win.toFixed(0) + "% won" : "");
+      $("legacyBox").classList.toggle("hidden", !older.length);
+      $("tableBox").classList.toggle("hidden", !sealed.length);
+      $("emptyBox").classList.toggle("hidden", !!sealed.length);
+      if (!sealed.length) $("emptyBox").textContent = opensOn ? "Your sealed replay fills in from " + dfmt(opensOn) + ", and grows every day after." : "The sealed record has not started yet.";
     }).catch(function () {
       $("emptyBox").textContent = "Couldn't load the scanner's records right now. Please refresh in a minute.";
     });
