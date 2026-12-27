@@ -93,6 +93,20 @@ html{scroll-behavior:smooth}
 .reader em{color:var(--dim)}.reader strong{color:var(--text)}
 .qr{background:#fff;border-radius:10px;padding:10px;width:200px;height:200px;display:flex;align-items:center;justify-content:center}
 .qr svg{width:180px;height:180px}
+.money{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.money .stat .v{font-size:24px}
+.ctrl{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.ctrl label{flex:1 1 140px}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+.seg button{min-height:44px;padding:0 14px;border:0;background:transparent;color:var(--mute);font:inherit;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--cyan);color:var(--bg);font-weight:600}
+dialog{max-width:560px;width:calc(100% - 32px);border:1px solid var(--line2);border-radius:16px;background:var(--panel);color:var(--text);padding:28px}
+dialog::backdrop{background:rgba(0,0,0,.7)}
+.chk{display:flex;gap:12px;align-items:flex-start;margin:14px 0}.chk .i{flex:none;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;background:#0F2A27;color:var(--cyan)}
+.chk.bad .i{background:#2A1111;color:var(--red)}.chk p{margin:0;color:var(--mute)}.chk b{color:var(--text);display:block}
+.codes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 0}.codes div{border:1px solid var(--line);border-radius:8px;padding:10px}
+.codes small{display:block;color:var(--dim);font-size:12px}.codes code{font-family:"JetBrains Mono";font-size:15px;color:var(--cyan);letter-spacing:.06em}
+.proofbtn{background:none;border:0;padding:0;font:inherit;cursor:pointer;color:var(--cyan);font-family:"JetBrains Mono";text-decoration:underline}
 </style>
 </head>
 <body>
@@ -203,6 +217,27 @@ BRAMASHTRA</a>
 <div class="stat"><p class="k">Not picked</p><p class="v" id="sSkip">—</p><p class="s" id="sSkip2"></p></div>
 <div class="stat"><p class="k">All signals</p><p class="v" id="sAll">—</p><p class="s" id="sAll2"></p></div>
 </div>
+<div class="hidden" id="moneyBox" style="display:flex;flex-direction:column;gap:14px;border-top:1px solid var(--line);padding-top:18px">
+<h3 style="font-size:20px">In rupees</h3>
+<div class="ctrl">
+<label>Money put into each trade (Rs)<input id="mAmt" type="number" min="1000" step="1000" value="10000" inputmode="numeric"></label>
+<label>Charges per trade, buy + sell (Rs)<input id="mChg" type="number" min="0" step="10" value="60" inputmode="numeric"></label>
+<div class="seg" role="group" aria-label="Which trades"><button type="button" id="mPicked" aria-pressed="true">Picked by my chart</button><button type="button" id="mAllBtn" aria-pressed="false">All signals</button></div>
+</div>
+<div class="money">
+<div class="stat"><p class="k">Total after charges</p><p class="v" id="mTotal">—</p><p class="s" id="mTotal2"></p></div>
+<div class="stat"><p class="k">Trades won / lost</p><p class="v" id="mWL">—</p><p class="s" id="mWL2"></p></div>
+<div class="stat"><p class="k">Best trade</p><p class="v" id="mBest">—</p><p class="s">after charges</p></div>
+<div class="stat"><p class="k">Worst trade</p><p class="v" id="mWorst">—</p><p class="s">after charges</p></div>
+<div class="stat"><p class="k">Money needed</p><p class="v" id="mNeed">—</p><p class="s">one trade at a time</p></div>
+</div>
+<div id="mCurve" style="border:1px solid var(--line);border-radius:10px;padding:12px"></div>
+<p style="font-size:12px;color:var(--dim);margin:0">A record of what the software did, not a promise. Worked out as if the amount above went into each sealed trade, entering at the ask and exiting at the bid, minus the charges above. Real option trades buy whole lots, so real amounts differ. Past results do not predict future results.</p>
+<div class="card" style="padding:18px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between">
+<p style="margin:0;color:var(--text)">Want to know exactly how these signals are found and filtered? Module 1 of the course is free.</p>
+<a class="btn" href="#course">See the course</a>
+</div>
+</div>
 <div class="card hidden" id="lossBox" style="border-color:#3B2F12;background:#0F0C05;padding:20px">
 <h3 style="font-size:18px;font-family:Inter">More than 40% of your picked trades lost money</h3>
 <ul style="margin:10px 0 0;padding-left:18px;color:#E5D3A8">
@@ -214,7 +249,7 @@ BRAMASHTRA</a>
 </div>
 <div class="empty" id="emptyBox">Sign in and add your birth details to run your replay.</div>
 <div class="tablebox hidden" id="tableBox">
-<table><thead><tr><th>Date</th><th>Option</th><th>Signal</th><th>Your chart</th><th>Tara</th><th>Result %</th><th>Exit</th><th>Proof</th></tr></thead><tbody id="tbody"></tbody></table>
+<table><thead><tr><th>Date</th><th>Option</th><th>Signal</th><th>Your chart</th><th>Tara</th><th>Result %</th><th>Exit</th><th>Proof (tap)</th></tr></thead><tbody id="tbody"></tbody></table>
 </div>
 <details class="hidden" id="legacyBox" style="border:1px solid var(--line);border-radius:10px;padding:0 16px">
 <summary id="legacySum" style="font-size:15px"></summary>
@@ -255,6 +290,15 @@ BRAMASHTRA</a>
 <div><h3>Never size up to recover</h3><p>Same position size after a loss, every time.</p></div>
 </div>
 </section>
+
+<dialog id="proofDlg" aria-labelledby="pdTitle">
+<h3 id="pdTitle" style="font-size:22px">Proof for this trade</h3>
+<p id="pdSub" class="mono" style="color:var(--dim);margin:6px 0 0;font-size:13px"></p>
+<div id="pdBody"></div>
+<div id="pdLinks" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:18px"></div>
+<p id="pdHint" style="font-size:13px;color:var(--dim);margin:12px 0 0"></p>
+<div style="text-align:right;margin-top:16px"><button class="btn small" type="button" id="pdClose">Close</button></div>
+</dialog>
 
 <footer>
 <p class="brand" style="font-size:14px;margin:0 0 10px">BRAMASHTRA</p>
@@ -381,7 +425,7 @@ BRAMASHTRA</a>
         var chainStart = null;
         res[2].split("\n").forEach(function (ln) {
           var p = ln.trim().split(/\s+/);
-          if (p.length >= 3) { chain[+p[0]] = { seal: p[2], msg: p[3] }; if (+p[0] === 1) chainStart = new Date(p[1]); }
+          if (p.length >= 3) { chain[+p[0]] = { seal: p[2], msg: p[3], ts: p[1] }; if (+p[0] === 1) chainStart = new Date(p[1]); }
         });
         var checks = [];
         res[1].forEach(function (t) {
@@ -392,7 +436,7 @@ BRAMASHTRA</a>
             checks.push(sha256(prev + "\n" + line).then(function (h) {
               var c = chain[o.seq];
               return { key: o.row.ts + "|" + o.row.event + "|" + o.row.label, seq: o.seq, ok: !!c && c.seal === h,
-                msg: c && c.msg, seal: c && c.seal, row: o.row };
+                msg: c && c.msg, seal: c && c.seal, ts: c && c.ts, computed: h, row: o.row };
             }));
           });
         });
@@ -410,6 +454,92 @@ BRAMASHTRA</a>
         });
       });
   }
+
+  /* ---------- rupee view ---------- */
+  var moneyRows = [], moneyPicked = true;
+  function rs(n) { return (n < 0 ? "−" : n > 0 ? "+" : "") + "Rs " + Math.abs(Math.round(n)).toLocaleString("en-IN"); }
+  function renderMoney() {
+    var box = $("moneyBox");
+    if (!moneyRows.length) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    var amt = Math.max(0, +$("mAmt").value || 0), chg = Math.max(0, +$("mChg").value || 0);
+    var rows = moneyRows.filter(function (x) { return !moneyPicked || x.picked; })
+      .slice().sort(function (a, b) { return a.trade.when - b.trade.when; });
+    var res = rows.map(function (x) { return amt * x.trade.pnl / 100 - chg; });
+    var tot = res.reduce(function (a, v) { return a + v; }, 0), won = res.filter(function (v) { return v > 0; }).length;
+    var set = function (id, text, n) { $(id).textContent = text; $(id).className = "v" + (n < 0 ? " neg" : ""); };
+    if (!rows.length) {
+      ["mTotal", "mWL", "mBest", "mWorst"].forEach(function (id) { set(id, "—", 0); });
+      $("mTotal2").textContent = "your chart picked no sealed trades yet"; $("mWL2").textContent = "";
+    } else {
+      set("mTotal", rs(tot), tot); $("mTotal2").textContent = "over " + rows.length + " trades";
+      set("mWL", won + " / " + (rows.length - won), 0); $("mWL2").textContent = Math.round(100 * won / rows.length) + "% won";
+      set("mBest", rs(Math.max.apply(null, res)), Math.max.apply(null, res));
+      set("mWorst", rs(Math.min.apply(null, res)), Math.min.apply(null, res));
+    }
+    set("mNeed", "Rs " + amt.toLocaleString("en-IN"), 0);
+    // running total, drawn as a simple line
+    var c = $("mCurve"); c.textContent = "";
+    if (rows.length < 2) { c.appendChild(document.createTextNode("The running total appears once there are at least 2 trades.")); c.style.color = "var(--dim)"; return; }
+    var run = 0, pts = [0].concat(res.map(function (v) { return run += v; }));
+    var lo = Math.min.apply(null, pts), hi = Math.max.apply(null, pts); if (hi === lo) hi = lo + 1;
+    var W = 600, H = 160, pad = 8, X = function (i) { return pad + i * (W - 2 * pad) / (pts.length - 1); }, Y = function (v) { return pad + (hi - v) * (H - 2 * pad) / (hi - lo); };
+    var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("width", "100%"); svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Running total after each trade, ending at " + rs(run));
+    var z = document.createElementNS(ns, "line"); z.setAttribute("x1", pad); z.setAttribute("x2", W - pad); z.setAttribute("y1", Y(0)); z.setAttribute("y2", Y(0));
+    z.setAttribute("stroke", "#2A3550"); z.setAttribute("stroke-dasharray", "4 4"); svg.appendChild(z);
+    var pl = document.createElementNS(ns, "polyline");
+    pl.setAttribute("points", pts.map(function (v, i) { return X(i).toFixed(1) + "," + Y(v).toFixed(1); }).join(" "));
+    pl.setAttribute("fill", "none"); pl.setAttribute("stroke", run >= 0 ? "#5EEAD4" : "#F87171"); pl.setAttribute("stroke-width", "2.5"); svg.appendChild(pl);
+    var cap = document.createElement("p"); cap.style.cssText = "margin:6px 0 0;font-size:12px;color:var(--dim)";
+    cap.textContent = "Running total after each trade (dashed line = Rs 0). Now: " + rs(run) + ".";
+    c.style.color = ""; c.appendChild(svg); c.appendChild(cap);
+  }
+  ["mAmt", "mChg"].forEach(function (id) { $(id).addEventListener("input", renderMoney); });
+  $("mPicked").onclick = function () { moneyPicked = true; $("mPicked").setAttribute("aria-pressed", "true"); $("mAllBtn").setAttribute("aria-pressed", "false"); renderMoney(); };
+  $("mAllBtn").onclick = function () { moneyPicked = false; $("mAllBtn").setAttribute("aria-pressed", "true"); $("mPicked").setAttribute("aria-pressed", "false"); renderMoney(); };
+
+  /* ---------- proof card, in plain words ---------- */
+  function showProof(x, rec) {
+    var t = x.trade, pr = x.proof, body = $("pdBody"), links = $("pdLinks");
+    body.textContent = ""; links.textContent = "";
+    var when = function (iso) { var d = new Date(iso); return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) + " on " + d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); };
+    var grp = function (h) { return (h || "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim(); };
+    $("pdSub").textContent = t.label + " · " + t.when.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " · result " + (t.pnl > 0 ? "+" : "") + t.pnl.toFixed(2) + "%";
+    function check(ok, title, text, extra) {
+      var d = el("div", "chk" + (ok ? "" : " bad")); d.appendChild(el("span", "i", ok ? "✓" : "✗"));
+      var w = el("div"); w.appendChild(el("b", null, title)); w.appendChild(el("p", null, text)); if (extra) w.appendChild(extra);
+      d.appendChild(w); body.appendChild(d);
+    }
+    var entry = pr.parts.filter(function (q) { return q.kind === "Entry"; })[0], exit = pr.parts.filter(function (q) { return q.kind === "Exit"; })[0];
+    check(!!(entry && entry.p.ts), "Recorded before the result was known",
+      entry && entry.p.ts ? "The entry was sealed at " + when(entry.p.ts) + (exit && exit.p.ts ? ", and the exit at " + when(exit.p.ts) : "") + ". Telegram adds its own time to each post, and nobody can change it."
+      : "The entry seal for this trade is missing.");
+    var codes = null;
+    if (entry) {
+      codes = el("div", "codes");
+      var a1 = el("div"); a1.appendChild(el("small", null, "Code posted on Telegram")); a1.appendChild(el("code", null, grp(entry.p.seal)));
+      var a2 = el("div"); a2.appendChild(el("small", null, "Code your phone worked out now")); a2.appendChild(el("code", null, grp(entry.p.computed)));
+      codes.appendChild(a1); codes.appendChild(a2);
+    }
+    var allOk = pr.parts.every(function (q) { return q.p.ok; });
+    check(allOk && pr.same, allOk && pr.same ? "Nothing about this trade was changed" : "This trade does NOT match its seal",
+      allOk && pr.same ? "Your phone turned the trade shown here back into its code. It is identical to the code posted that day, so the price, exit and result are exactly what was recorded."
+      : "The trade shown here gives a different code from the one posted that day, so it was changed after it was recorded. Don't trust it.", codes);
+    check(!rec.missing, rec.missing ? "Some trades are missing from the record" : "No trades were removed",
+      rec.missing ? rec.missing + " sealed trades have no record. Every seal is built on the one before, so gaps can't be hidden."
+      : "Seals are numbered and each is built on the one before it, so removing a losing trade would break every seal after it.");
+    pr.parts.forEach(function (q) {
+      if (q.p.msg && q.p.msg !== "-") {
+        var a = el("a", "btn ghost", "Open the Telegram post (" + q.kind.toLowerCase() + ")");
+        a.href = "https://t.me/" + C.SEAL_CHANNEL + "/" + q.p.msg; a.target = "_blank"; a.rel = "noopener"; links.appendChild(a);
+      }
+    });
+    $("pdHint").textContent = entry ? "On Telegram, check that the post's time matches and its code starts with " + entry.p.seal.slice(0, 8) + "." : "";
+    $("proofDlg").showModal();
+  }
+  $("pdClose").onclick = function () { $("proofDlg").close(); };
 
   function fmt(s) { return s.n ? (s.avg >= 0 ? "+" : "") + s.avg.toFixed(2) + "%" : "—"; }
   function sub(s) { return s.n ? s.n + " trades · " + s.win.toFixed(0) + "% won" : "no trades"; }
@@ -438,7 +568,8 @@ BRAMASHTRA</a>
         var same = b && e && +b.row.entry === t.entry && +e.row.pnl_pct === t.pnl && +e.row.exit_px === t.exit
           && e.row.reason === t.reason;
         var s0 = b || e;
-        x.proof = { ok: !!(b && e && b.ok && e.ok && same), seq: s0.seq, msg: s0.msg, seal: s0.seal || "" };
+        x.proof = { ok: !!(b && e && b.ok && e.ok && same), seq: s0.seq, msg: s0.msg, seal: s0.seal || "", same: !!same,
+          parts: [["Entry", b], ["Exit", e]].filter(function (q) { return q[1]; }).map(function (q) { return { kind: q[0], p: q[1] }; }) };
         if (x.proof.ok) nOk++;
       });
       // the main record = sealed trades only; older unsealed trades are listed apart, clearly labelled
@@ -468,6 +599,7 @@ BRAMASHTRA</a>
         $(p[0]).textContent = fmt(p[1]); $(p[0]).className = "v" + (p[1].n && p[1].avg < 0 ? " neg" : "");
         $(p[0] + "2").textContent = sub(p[1]);
       });
+      moneyRows = sealed; renderMoney();
       function fill(tbody, rows, withProof) {
         tbody.textContent = "";
         rows.slice().reverse().forEach(function (x) {
@@ -480,14 +612,11 @@ BRAMASHTRA</a>
             if (i === 3) { var sp = document.createElement("span"); sp.className = "tag" + (x.picked ? " pick" : ""); sp.textContent = x.picked ? "Picked" : "Not picked"; td.appendChild(sp); }
             else if (i === 5) { td.className = "num " + (t.pnl > 0 ? "pos" : "neg"); td.textContent = (t.pnl > 0 ? "+" : "") + t.pnl.toFixed(2); }
             else if (i === 7) {
-              var label = (x.proof.ok ? "✓ #" : "✗ #") + x.proof.seq + (x.proof.seal ? " · " + x.proof.seal.slice(0, 8) : "");
-              if (!x.proof.ok) { td.textContent = label; td.className = "neg"; }
-              else if (x.proof.msg && x.proof.msg !== "-") {
-                var a = document.createElement("a"); a.href = "https://t.me/" + C.SEAL_CHANNEL + "/" + x.proof.msg;
-                a.target = "_blank"; a.rel = "noopener"; a.className = "mono"; a.textContent = label;
-                a.title = "Open the Telegram post from that moment and check that its code starts with " + x.proof.seal.slice(0, 8);
-                td.appendChild(a);
-              } else td.textContent = label;
+              var pb = document.createElement("button"); pb.type = "button"; pb.className = "proofbtn";
+              pb.textContent = (x.proof.ok ? "✓ Verified" : "✗ Doesn't match");
+              if (!x.proof.ok) pb.style.color = "var(--red)";
+              pb.onclick = function () { showProof(x, rec); };
+              td.appendChild(pb);
             }
             else td.textContent = v;
             tr.appendChild(td);
