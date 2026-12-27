@@ -1,4 +1,20 @@
-# Bramashtra website — free setup (about 15 minutes, no card needed)
+# Bramashtra website — free setup
+
+**Live address: https://bramashtra.bramashtra.workers.dev** (Cloudflare Worker `bramashtra`, KV namespace `bramashtra`,
+daily report at 16:00 IST). The worker serves the website straight from this repo's `docs/` folder, so any change pushed
+to GitHub is live within 5 minutes. The worker only still needs three settings, added in the Cloudflare dashboard
+(Workers & Pages → bramashtra → Settings → Variables and Secrets):
+
+| Name | Type | Value |
+| --- | --- | --- |
+| `BOT_TOKEN` | Secret | token of the sign-up bot from @BotFather |
+| `ADMIN_CHAT_ID` | Text | your Telegram Id from @userinfobot (sign-up alerts and the daily report) |
+| `SEAL_CHANNEL` | Text | your public seal channel's name without @ |
+
+Then open the site once: the Telegram webhook connects by itself.
+
+The steps below are the manual route, kept for reference (for example to host a copy on GitHub Pages).
+
 
 Everything runs on free plans:
 
