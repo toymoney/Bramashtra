@@ -7,7 +7,12 @@
      ADMIN_CHAT_ID   text    your Telegram chat id (reports go here)
      TOKEN_SECRET    secret  any long random string (signs login tokens)
      SETUP_KEY       secret  any random string (protects /setup)
-     SITE_ORIGIN     text    your site, e.g. https://toymoney.github.io   (use * while testing)
+     SITE_ORIGIN     text    only for a copy of the site hosted elsewhere, e.g. https://toymoney.github.io
+     SEAL_CHANNEL    text    public seal channel name without @, shown on the site (optional)
+     SITE_REPO       text    GitHub repo whose docs/ folder is the website (default toymoney/Bramashtra)
+   The website itself is served by this worker straight from the repo's docs/ folder (main branch, or
+   SITE_FALLBACK_REF until docs/ is on main), so a change on GitHub is live within 5 minutes. It needs no settings:
+   the bot's username is read from Telegram, and the webhook is connected by itself on the first visit.
    Binding: KV namespace -> variable name DB
    Cron trigger: 30 10 * * *   (16:00 IST daily report)
 */
@@ -25,7 +30,9 @@ export default {
       if (url.pathname === "/status") return cors(env, await status(url, env));
       if (url.pathname === "/profile" && req.method === "POST") return cors(env, await profile(req, env));
       if (url.pathname === "/me") return cors(env, await me(req, env));
-      return cors(env, json({ ok: true, service: "bramashtra" }));
+      if (url.pathname === "/config") return cors(env, await config(url, env));
+      if (req.method === "GET" && SITE_FILES[url.pathname]) return await sitePage(url.pathname, env);
+      return cors(env, new Response("not found", { status: 404 }));
     } catch (e) {
       return cors(env, json({ ok: false, error: String(e.message || e) }, 500));
     }
@@ -76,6 +83,35 @@ async function me(req, env) {
   const phone = await auth(req, env);
   if (!phone) return json({ ok: false }, 401);
   return json({ ok: true, user: publicUser(JSON.parse(await env.DB.get("user:" + phone))) });
+}
+
+/* ---------- the website, from the repo's docs/ folder ---------- */
+const SITE_FILES = { "/": ["index.html", "text/html; charset=utf-8"], "/index.html": ["index.html", "text/html; charset=utf-8"],
+  "/replay.js": ["replay.js", "application/javascript; charset=utf-8"] };
+async function sitePage(path, env) {
+  const [file, type] = SITE_FILES[path];
+  const repo = env.SITE_REPO || "toymoney/Bramashtra";
+  for (const ref of ["main", env.SITE_FALLBACK_REF].filter(Boolean)) {
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/${ref}/docs/${file}`, { cf: { cacheTtl: 300, cacheEverything: true } });
+    if (r.ok) return new Response(r.body, { headers: { "content-type": type, "cache-control": "public, max-age=300",
+      "x-content-type-options": "nosniff" } });
+  }
+  return new Response("The website is being published. Please try again in a few minutes.", { status: 503 });
+}
+
+/* Bot username + seal channel for the website; connects the Telegram webhook the first time. */
+async function config(url, env) {
+  let bot = await env.DB.get("cfg:bot");
+  if (!bot && env.BOT_TOKEN) {
+    const me = await tg(env, "getMe", {});
+    if (me.ok) {
+      bot = me.result.username;
+      const hook = await tg(env, "setWebhook", { url: url.origin + "/tg", secret_token: await webhookSecret(env),
+        allowed_updates: ["message"] });
+      if (hook.ok) await env.DB.put("cfg:bot", bot);
+    }
+  }
+  return json({ ok: true, bot: bot || "", seal_channel: (env.SEAL_CHANNEL || "").replace(/^@/, "") });
 }
 
 /* ---------- Telegram bot ---------- */

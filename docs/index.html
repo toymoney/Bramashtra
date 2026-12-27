@@ -8,13 +8,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>
-/* ======= SETTINGS: change these three lines after setup (see README) ======= */
+/* ======= SETTINGS ======= */
+/* When the site is served by the Cloudflare Worker itself, leave WORKER_URL empty: the bot and seal channel
+   are then read from the worker's /config. Only a copy hosted elsewhere (GitHub Pages) needs WORKER_URL. */
 window.BZ = {
-  WORKER_URL: "https://bramashtra.YOUR-NAME.workers.dev",   // your Cloudflare Worker address
-  BOT_USERNAME: "YourBramashtraBot",                         // your Telegram bot, without @
+  WORKER_URL: "",                                            // "" = same address as the site
+  BOT_USERNAME: "",                                          // filled from /config
   REPO: "toymoney/Bramashtra",                               // where the scanner's records branch lives
   MIN_AGE_DAYS: 30,                                          // signals are shown only after this many days
-  SEAL_CHANNEL: "bramashtra_seals"                           // public Telegram channel with the seals, without @
+  SEAL_CHANNEL: ""                                           // filled from /config
 };
 </script>
 <script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
@@ -247,7 +249,16 @@ BRAMASHTRA</a>
   };
   var token = store.get("bz_token"), poll = null, records = null;
   $("repoLink").href = "https://github.com/" + C.REPO;
-  $("chanLink").href = "https://t.me/" + C.SEAL_CHANNEL;
+  function applyConfig() {
+    if (C.SEAL_CHANNEL) $("chanLink").href = "https://t.me/" + C.SEAL_CHANNEL;
+    else $("chanLink").removeAttribute("href");
+  }
+  applyConfig();
+  fetch(C.WORKER_URL + "/config").then(function (r) { return r.json(); }).then(function (cfg) {
+    if (cfg.bot && !C.BOT_USERNAME) C.BOT_USERNAME = cfg.bot;
+    if (cfg.seal_channel && !C.SEAL_CHANNEL) C.SEAL_CHANNEL = cfg.seal_channel;
+    applyConfig();
+  }).catch(function () {});
   var GENESIS = "0000000000000000000000000000000000000000000000000000000000000000";
   function sha256(text) {
     return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)).then(function (b) {
@@ -265,6 +276,7 @@ BRAMASHTRA</a>
 
   /* ---------- sign in ---------- */
   $("tgBtn").onclick = function () {
+    if (!C.BOT_USERNAME) { say($("signMsg"), "Sign-in is being set up. Please try again in a few minutes.", "err"); return; }
     $("tgBtn").disabled = true; say($("signMsg"), "Creating your sign-in link…");
     var win = window.open("about:blank", "_blank");
     api("/start", { method: "POST" }).then(function (r) {
