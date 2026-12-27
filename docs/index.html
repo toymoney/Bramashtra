@@ -21,6 +21,8 @@ window.BZ = {
 </script>
 <script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
 <script src="replay.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
 :root{--bg:#05070D;--panel:#0A0F1A;--line:#1F2A40;--line2:#2A3550;--text:#E6EAF2;--mute:#AAB3C5;--dim:#8A94A8;--cyan:#5EEAD4;--violet:#A78BFA;--amber:#FBBF24;--red:#F87171}
 *{box-sizing:border-box}
@@ -81,6 +83,16 @@ footer{margin-top:96px;padding:36px 0 56px;border-top:1px solid #1A2233;font-siz
 @media (max-width:640px){.links{display:none}form.fields{grid-template-columns:1fr}.stats{grid-template-columns:1fr}details div{padding-left:0}}
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 html{scroll-behavior:smooth}
+.mods{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.mods button{width:100%;text-align:left;display:flex;gap:14px;align-items:flex-start;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;cursor:pointer;min-height:44px}
+.mods button[aria-current="true"]{border-color:var(--cyan)}
+.mods .t{font-weight:600}.mods .b{display:block;font-size:13px;color:var(--dim);margin-top:2px}
+.mods .lock{margin-left:auto;color:var(--dim);font-size:12px;white-space:nowrap}
+.reader{color:#D5DBE7}.reader h1{font-size:28px;margin:0 0 14px}.reader h2{font-size:20px;margin:28px 0 8px;color:var(--cyan)}
+.reader p,.reader li{color:#C9D1DF}.reader table{margin:12px 0;font-size:14px}.reader td,.reader th{white-space:normal;border-bottom:1px solid var(--line)}
+.reader em{color:var(--dim)}.reader strong{color:var(--text)}
+.qr{background:#fff;border-radius:10px;padding:10px;width:200px;height:200px;display:flex;align-items:center;justify-content:center}
+.qr svg{width:180px;height:180px}
 </style>
 </head>
 <body>
@@ -90,7 +102,7 @@ html{scroll-behavior:smooth}
 <a class="brand" href="#top" aria-label="Bramashtra home">
 <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#5EEAD4" stroke-width="1.5"/><circle cx="16" cy="16" r="7" fill="none" stroke="#A78BFA" stroke-width="1.5"/><path d="M16 2V30M2 16H30" stroke="#5EEAD4" opacity=".5"/></svg>
 BRAMASHTRA</a>
-<div class="links"><a href="#proof">Proof</a><a href="#how">How it works</a><a href="#replay">Chart replay</a><a href="#learn">Learn</a><a href="#rules">Risk rules</a></div>
+<div class="links"><a href="#proof">Proof</a><a href="#how">How it works</a><a href="#replay">Chart replay</a><a href="#course">Course</a><a href="#rules">Risk rules</a></div>
 <a class="btn small" href="#replay" id="navSign">Sign in</a>
 </nav>
 
@@ -101,7 +113,7 @@ BRAMASHTRA</a>
 <p class="lead">Bramashtra looks for option quotes priced below fair value and filters them through an astrology layer. Learn exactly how it works, then replay its past signals against your own birth chart and judge it yourself.</p>
 <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:36px">
 <a class="btn" href="#replay">Start free chart replay</a>
-<a class="btn ghost" href="#learn">Read the method</a>
+<a class="btn ghost" href="#course">See the course</a>
 </div>
 </div>
 <div style="flex:1 1 360px;min-width:0;display:flex;justify-content:center">
@@ -209,17 +221,23 @@ BRAMASHTRA</a>
 </div>
 </section>
 
-<section id="learn">
-<p class="eyebrow">LEARN THE METHOD · FREE</p>
-<h2>How Bramashtra works</h2>
-<details><summary><span class="mono">01</span>Why option prices lag</summary><div>An option's fair value can be worked out from the stock price, the strike, time to expiry and volatility. When the stock moves, option quotes often take a few seconds to catch up, so for a moment the ask can sit below fair value. The scanner prices every strike near the money two ways, with Black-76 and with Bachelier, using a volatility smile fitted across nearby strikes instead of one flat volatility.</div></details>
-<details><summary><span class="mono">02</span>The three signals</summary><div><ul><li><b>SMILE:</b> both pricing models agree the ask is at least 7% below fair value.</li><li><b>STALE:</b> the stock moved at least 0.10% since the last scan and the option quote did not follow; re-priced at the new spot with its old volatility, the gap is at least 7%.</li><li><b>PARITY:</b> the call and put at the same strike disagree with the other strikes' implied forward. It only confirms, never triggers alone.</li></ul></div></details>
-<details><summary><span class="mono">03</span>Filters that remove fake gaps</summary><div>On thinly traded stock options, most "gaps" are just the bid-ask spread: buy at the ask, and the bid is already 5% lower. The filters that matter are a minimum size at the best bid and ask (3 lots), a maximum spread (3%), the last trade close to the quote, a gap at least three times the spread, a minimum premium, and one alert per stock per day. Without them the early records lost about 3% per trade.</div></details>
-<details><summary><span class="mono">04</span>Entry and exit rules</summary><div>A gap must last 20 seconds and appear in two scans before it counts. After entry there is a 60-second hold, except an emergency exit if the price falls 15%. Then the first rule hit wins: target (the most conservative fair value), a stop-loss that tightens toward the entry over time, a 5-minute time stop, the gap closing, fair value falling below entry, implied volatility dropping 10%, or the opposite leg at the same strike converging.</div></details>
-<details><summary><span class="mono">05</span>Risk rules</summary><div>One open trade at a time. A target hit ends the day. Two stop-losses in a day pause trading for one or two days. Position size never goes up to recover a loss. These rules exist because the fastest way to lose money is chasing yesterday's loss with a bigger trade.</div></details>
-<details><summary><span class="mono">06</span>The astrology layer</summary><div>The scanner's own layer reads the market mood (Moon phase and nakshatra, hora, Rahu Kaal, Choghadiya), the planet linked to each sector, and the company's name and listing chart. The personal replay on this site adds your chart: a signal is "picked" when, at that moment, both Tara Bala (the Moon's nakshatra counted from your birth nakshatra: Sampat, Kshema, Sadhana, Mitra or Param Mitra) and Chandra Bala (the Moon's sign counted from your birth Moon sign: 1st, 3rd, 6th, 7th, 10th or 11th) are favourable. No study shows this predicts prices; the replay lets you test it on real records.</div></details>
-<details><summary><span class="mono">07</span>Running the scanner yourself</summary><div>The scanner is open code (<a id="repoLink" target="_blank" rel="noopener">see it on GitHub</a>). It needs an Upstox analytics token (read-only, valid one year), a Telegram bot for alerts, and a free GitHub Actions schedule or a small server. Run it in dry-run mode first, then paper trade for several weeks before risking money.</div></details>
-<details><summary><span class="mono">08</span>Reading your records</summary><div>Judge a rule by its win rate and average result after brokerage, taxes and slippage, never by its best trades. Compare signal types and exit reasons separately. If bigger gaps don't do better than small ones, the gaps are probably noise. Stop using any rule that loses money over a few hundred trades, however good the idea behind it sounds.</div></details>
+<section id="course">
+<p class="eyebrow">THE COURSE · MODULE 1 FREE · ONE-TIME PAYMENT FOR THE REST</p>
+<h2>The full method, step by step</h2>
+<div class="cols">
+<div style="flex:1 1 320px;max-width:440px">
+<ul class="mods" id="modList"><li class="empty">Loading the course…</li></ul>
+</div>
+<div style="flex:2 1 460px;display:flex;flex-direction:column;gap:20px">
+<div class="card reader" id="reader"><p>Choose a module on the left. Module 1 is free.</p></div>
+<div class="card" id="buyBox">
+<h3 style="font-size:22px">Unlock all modules</h3>
+<p id="buyLead">One-time payment. Lifetime access to every module, including future updates.</p>
+<div id="buyBody"></div>
+<p class="msg" id="buyMsg" role="status" style="margin-top:12px"></p>
+</div>
+</div>
+</div>
 </section>
 
 <section id="rules">
@@ -235,7 +253,7 @@ BRAMASHTRA</a>
 
 <footer>
 <p class="brand" style="font-size:14px;margin:0 0 10px">BRAMASHTRA</p>
-<p style="margin:0;max-width:900px">Bramashtra is a free educational project. It does not give buy, sell or hold recommendations and is not registered with SEBI as an investment adviser or research analyst. Signals are shown only after 30 days, as a record of what the software did. Results are at the bid, before brokerage, taxes and slippage. Options trading carries a high risk of loss. Astrology is presented as a belief system with no proven effect on prices.</p>
+<p style="margin:0;max-width:900px">Bramashtra is an educational course with a free research record. It does not give buy, sell or hold recommendations and is not registered with SEBI as an investment adviser or research analyst. Signals are shown only after 30 days, as a record of what the software did. Results are at the bid, before brokerage, taxes and slippage. Options trading carries a high risk of loss. Astrology is presented as a belief system with no proven effect on prices.</p>
 </footer>
 </div>
 
@@ -248,7 +266,6 @@ BRAMASHTRA</a>
     del: function (k) { try { localStorage.removeItem(k); } catch (e) {} }
   };
   var token = store.get("bz_token"), poll = null, records = null;
-  $("repoLink").href = "https://github.com/" + C.REPO;
   function applyConfig() {
     if (C.SEAL_CHANNEL) $("chanLink").href = "https://t.me/" + C.SEAL_CHANNEL;
     else $("chanLink").removeAttribute("href");
@@ -269,7 +286,7 @@ BRAMASHTRA</a>
   function api(path, opts) {
     opts = opts || {}; opts.headers = opts.headers || {};
     if (token) opts.headers.authorization = "Bearer " + token;
-    if (opts.body) opts.headers["content-type"] = "application/json";
+    if (typeof opts.body === "string") opts.headers["content-type"] = "application/json";
     return fetch(C.WORKER_URL + path, opts).then(function (r) { return r.json(); });
   }
   function say(el, text, cls) { el.textContent = text; el.className = "msg" + (cls ? " " + cls : ""); }
@@ -308,6 +325,7 @@ BRAMASHTRA</a>
     if (user.broker) f.broker.value = user.broker;
     f.dob.value = b.dob || ""; f.tob.value = b.tob || ""; f.pob.value = b.pob || "";
     if (b.dob && b.tob && b.tz) run(b);
+    loadCourse();
   }
 
   $("signOut").onclick = function (e) {
@@ -459,6 +477,89 @@ BRAMASHTRA</a>
       $("emptyBox").textContent = "Couldn't load the scanner's records right now. Please refresh in a minute.";
     });
   }
+
+  /* ---------- course ---------- */
+  var course = null, current = 0;
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function loadCourse() {
+    return api("/course").then(function (c) {
+      course = c;
+      var ul = $("modList"); ul.textContent = "";
+      (c.modules || []).forEach(function (m) {
+        var li = el("li"), b = el("button"); b.type = "button";
+        b.appendChild(el("span", "mono", String(m.n).padStart(2, "0")));
+        var tx = el("span"); tx.appendChild(el("span", "t", m.title)); tx.appendChild(el("span", "b", m.blurb)); b.appendChild(tx);
+        b.appendChild(el("span", "lock", m.free ? "Free" : (m.open ? "Unlocked" : "Locked")));
+        b.setAttribute("aria-current", m.n === current ? "true" : "false");
+        b.onclick = function () { openModule(m); };
+        li.appendChild(b); ul.appendChild(li);
+      });
+      if (!current && c.modules && c.modules.length) openModule(c.modules[0], true);
+      renderBuy();
+    }).catch(function () { $("modList").textContent = "Couldn't load the course. Please refresh."; });
+  }
+  function openModule(m, quiet) {
+    if (!m.open) {
+      say($("buyMsg"), "Module " + m.n + " is part of the full course.", "");
+      if (!quiet) $("buyBox").scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    current = m.n;
+    Array.prototype.forEach.call($("modList").querySelectorAll("button"), function (b, i) {
+      b.setAttribute("aria-current", course.modules[i].n === m.n ? "true" : "false");
+    });
+    $("reader").textContent = "Loading…";
+    api("/course/m?n=" + m.n).then(function (r) {
+      if (!r.ok) throw new Error();
+      $("reader").innerHTML = window.marked ? marked.parse(r.md) : "";
+      if (!window.marked) $("reader").textContent = r.md;
+      if (!quiet) $("reader").scrollIntoView({ behavior: "smooth", block: "start" });
+    }).catch(function () { $("reader").textContent = "Couldn't open this module. Please refresh."; });
+  }
+  function renderBuy() {
+    var body = $("buyBody"); body.textContent = "";
+    if (!course) return;
+    $("buyLead").textContent = "One-time payment of Rs " + course.price + ". All modules, including future updates.";
+    if (course.paid) { $("buyBox").querySelector("h3").textContent = "Your course is unlocked"; $("buyLead").textContent = "Every module is open. Thank you."; return; }
+    if (!course.payments) { body.appendChild(el("p", null, "Course payments open soon.")); return; }
+    if (!course.signedIn) {
+      var a = el("a", "btn", "Sign in to buy"); a.href = "#replay"; body.appendChild(a);
+      body.appendChild(el("p", null, "Your purchase is linked to your verified mobile number."));
+      return;
+    }
+    api("/pay").then(function (p) {
+      body.textContent = "";
+      if (p.status === "pending") {
+        body.appendChild(el("p", null, "Thanks! Your payment is waiting for confirmation. You'll get a Telegram message when the course unlocks."));
+        return;
+      }
+      if (p.status === "rejected") say($("buyMsg"), "The last payment couldn't be confirmed. Please check the UTR and screenshot and send them again.", "err");
+      var link = "upi://pay?pa=" + encodeURIComponent(p.upi) + "&pn=" + encodeURIComponent(p.payee) + "&am=" + p.price + "&cu=INR&tn=" + encodeURIComponent(p.ref);
+      var row = el("div"); row.style.cssText = "display:flex;flex-wrap:wrap;gap:20px;align-items:center;margin-top:8px";
+      var q = el("div", "qr");
+      if (window.qrcode) { var qr = qrcode(0, "M"); qr.addData(link); qr.make(); q.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0 }); q.firstChild.setAttribute("role", "img"); q.firstChild.setAttribute("aria-label", "UPI payment QR code"); }
+      row.appendChild(q);
+      var side = el("div"); side.style.cssText = "display:flex;flex-direction:column;gap:8px;min-width:220px;flex:1";
+      side.appendChild(el("p", null, "1. Scan with any UPI app, or tap the button on your phone."));
+      var up = el("a", "btn ghost", "Pay Rs " + p.price + " with a UPI app"); up.href = link; side.appendChild(up);
+      side.appendChild(el("p", "mono", "UPI: " + p.upi + " · Note: " + p.ref));
+      row.appendChild(side); body.appendChild(row);
+      var f = el("form", "fields"); f.style.marginTop = "18px";
+      var l1 = el("label", null, "2. UTR / reference number"); var i1 = el("input"); i1.name = "utr"; i1.required = true; i1.inputMode = "text"; i1.autocomplete = "off"; i1.placeholder = "12-digit number in your UPI app"; l1.appendChild(i1);
+      var l2 = el("label", null, "3. Payment screenshot"); var i2 = el("input"); i2.type = "file"; i2.name = "shot"; i2.accept = "image/*"; i2.required = true; l2.appendChild(i2);
+      var sb = el("button", "btn", "Send for confirmation"); sb.type = "submit"; sb.style.gridColumn = "1/-1";
+      f.appendChild(l1); f.appendChild(l2); f.appendChild(sb); body.appendChild(f);
+      f.onsubmit = function (e) {
+        e.preventDefault(); sb.disabled = true; say($("buyMsg"), "Sending…");
+        var fd = new FormData(); fd.append("utr", i1.value); fd.append("shot", i2.files[0]);
+        api("/pay/proof", { method: "POST", body: fd }).then(function (r) {
+          if (r.ok) { say($("buyMsg"), "Sent. You'll get a Telegram message when it's confirmed.", "ok"); loadCourse(); }
+          else { say($("buyMsg"), r.error || "Couldn't send. Please try again.", "err"); sb.disabled = false; }
+        }).catch(function () { say($("buyMsg"), "Couldn't send. Please try again.", "err"); sb.disabled = false; });
+      };
+    }).catch(function () { body.appendChild(el("p", null, "Couldn't load payment details. Please refresh.")); });
+  }
+  loadCourse();
 
   if (token) api("/me").then(function (r) { if (r.ok) signedIn(r.user); else { token = null; store.del("bz_token"); } }).catch(function () {});
 })();
