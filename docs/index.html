@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bramashtra · Option gap scanner, read through your chart</title>
+<meta name="description" content="Learn the Bramashtra option gap scanner and replay past signals against your own birth chart. Free. Education only.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>
+/* ======= SETTINGS: change these three lines after setup (see README) ======= */
+window.BZ = {
+  WORKER_URL: "https://bramashtra.YOUR-NAME.workers.dev",   // your Cloudflare Worker address
+  BOT_USERNAME: "YourBramashtraBot",                         // your Telegram bot, without @
+  REPO: "toymoney/Bramashtra",                               // where the scanner's records branch lives
+  MIN_AGE_DAYS: 30,                                          // signals are shown only after this many days
+  SEAL_CHANNEL: "bramashtra_seals"                           // public Telegram channel with the seals, without @
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
+<script src="replay.js"></script>
+<style>
+:root{--bg:#05070D;--panel:#0A0F1A;--line:#1F2A40;--line2:#2A3550;--text:#E6EAF2;--mute:#AAB3C5;--dim:#8A94A8;--cyan:#5EEAD4;--violet:#A78BFA;--amber:#FBBF24;--red:#F87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.6;background-image:radial-gradient(circle at 1px 1px,#151C2B 1px,transparent 0);background-size:28px 28px}
+a{color:var(--cyan);text-decoration:none}a:hover{color:#A5F3FC}
+.wrap{max-width:1200px;margin:0 auto;padding:0 24px}
+h1,h2,h3{font-family:"Space Grotesk",sans-serif;line-height:1.12;margin:0}
+.eyebrow{font-family:"JetBrains Mono",monospace;font-size:13px;letter-spacing:.2em;color:var(--violet);margin:0 0 12px}
+.mono{font-family:"JetBrains Mono",monospace}
+nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding:20px 0;border-bottom:1px solid #1A2233}
+.brand{display:flex;align-items:center;gap:12px;color:var(--text);font-family:"Space Grotesk";font-weight:700;font-size:20px;letter-spacing:.18em}
+.links{display:flex;flex-wrap:wrap;gap:24px;font-size:15px}.links a{color:var(--mute)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 24px;border-radius:8px;font:600 16px Inter,sans-serif;cursor:pointer;border:1px solid var(--cyan);background:var(--cyan);color:var(--bg)}
+.btn.ghost{background:transparent;color:var(--text);border-color:var(--line2)}
+.btn.small{min-height:44px;padding:0 18px;font-size:15px;background:transparent;color:var(--cyan)}
+.btn:disabled{opacity:.5;cursor:wait}
+section{padding:88px 0 0}
+.hero{display:flex;flex-wrap:wrap;gap:48px;align-items:center;padding-top:80px}
+.hero h1{font-size:clamp(38px,6vw,58px);letter-spacing:-.02em}
+.lead{font-size:19px;color:var(--mute);max-width:560px;margin:24px 0 0}
+.notice{border:1px solid #3B2F12;background:#0F0C05;border-radius:12px;padding:18px 22px;display:flex;flex-wrap:wrap;gap:8px 28px;font-size:14px;color:#E5D3A8;margin-top:64px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
+.card{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:26px}
+.card p{color:var(--mute);margin:8px 0 0}
+h2{font-size:clamp(30px,4vw,40px);margin-bottom:32px}
+.cols{display:flex;flex-wrap:wrap;gap:24px}.cols>*{flex:1 1 380px;min-width:0}
+form.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--mute)}
+label.full{grid-column:1/-1}
+input,select{font:inherit;font-size:15px;min-height:46px;padding:0 14px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);color:var(--text);color-scheme:dark}
+input:focus,select:focus,.btn:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.msg{font-size:14px;color:var(--mute);min-height:22px;margin:0}.msg.err{color:var(--red)}.msg.ok{color:var(--cyan)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.stat{border:1px solid var(--line);border-radius:10px;padding:16px}
+.stat .k{font-size:12px;color:var(--dim);margin:0}.stat .v{font-family:"JetBrains Mono";font-size:22px;margin:6px 0 0;color:var(--cyan)}
+.stat .v.neg{color:var(--red)}.stat .s{font-size:12px;color:var(--dim);margin:2px 0 0}
+.empty{border:1px dashed var(--line2);border-radius:10px;padding:26px;text-align:center;color:var(--mute)}
+.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin-top:16px;max-height:460px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #141B29;white-space:nowrap}
+th{position:sticky;top:0;background:#0C1220;color:var(--dim);font-weight:500;font-size:12px}
+td.num{text-align:right;font-family:"JetBrains Mono"}
+.pos{color:var(--cyan)}.neg{color:var(--red)}
+.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line2);color:var(--mute)}
+.tag.pick{border-color:var(--cyan);color:var(--cyan)}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:20px}
+.rules div{border-top:2px solid var(--cyan);padding-top:18px}.rules div:nth-child(n+3){border-color:var(--violet)}
+.rules h3{font-size:18px;font-family:Inter}.rules p{color:var(--mute);margin:6px 0 0}
+details{border-bottom:1px solid #1A2233;padding:4px 0}
+summary{cursor:pointer;list-style:none;display:flex;gap:16px;align-items:baseline;padding:14px 0;font-size:17px;font-weight:500}
+summary::-webkit-details-marker{display:none}
+summary .mono{color:var(--cyan);font-size:14px}
+details[open] summary{color:var(--cyan)}
+details div{color:var(--mute);padding:0 0 18px 38px;max-width:820px}
+details ul{margin:8px 0 0;padding-left:18px}
+footer{margin-top:96px;padding:36px 0 56px;border-top:1px solid #1A2233;font-size:13px;color:var(--dim)}
+.hidden{display:none!important}
+@media (max-width:640px){.links{display:none}form.fields{grid-template-columns:1fr}.stats{grid-template-columns:1fr}details div{padding-left:0}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+html{scroll-behavior:smooth}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+<a class="brand" href="#top" aria-label="Bramashtra home">
+<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#5EEAD4" stroke-width="1.5"/><circle cx="16" cy="16" r="7" fill="none" stroke="#A78BFA" stroke-width="1.5"/><path d="M16 2V30M2 16H30" stroke="#5EEAD4" opacity=".5"/></svg>
+BRAMASHTRA</a>
+<div class="links"><a href="#proof">Proof</a><a href="#how">How it works</a><a href="#replay">Chart replay</a><a href="#learn">Learn</a><a href="#rules">Risk rules</a></div>
+<a class="btn small" href="#replay" id="navSign">Sign in</a>
+</nav>
+
+<header class="hero" id="top">
+<div style="flex:1 1 520px;min-width:0">
+<p class="eyebrow" style="color:var(--cyan)">OPTION GAP SCANNER · ASTRO LAYER · FREE</p>
+<h1>Learn the gap scanner.<br>Test it on your own chart.</h1>
+<p class="lead">Bramashtra looks for option quotes priced below fair value and filters them through an astrology layer. Learn exactly how it works, then replay its past signals against your own birth chart and judge it yourself.</p>
+<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:36px">
+<a class="btn" href="#replay">Start free chart replay</a>
+<a class="btn ghost" href="#learn">Read the method</a>
+</div>
+</div>
+<div style="flex:1 1 360px;min-width:0;display:flex;justify-content:center">
+<svg viewBox="0 0 400 400" style="width:100%;max-width:400px" role="img" aria-label="A zodiac wheel with an option fair-value curve and a lower ask curve">
+<circle cx="200" cy="200" r="180" fill="none" stroke="#1F2A40"/><circle cx="200" cy="200" r="140" fill="none" stroke="#5EEAD4" opacity=".6"/><circle cx="200" cy="200" r="96" fill="none" stroke="#A78BFA" opacity=".7"/>
+<g stroke="#1F2A40"><path d="M200 20V380M20 200H380M73 73L327 327M327 73L73 327M110 44L290 356M290 44L110 356M44 110L356 290M356 110L44 290"/></g>
+<path d="M60 300C130 290 170 120 200 110C230 120 270 290 340 300" fill="none" stroke="#5EEAD4" stroke-width="2.5"/>
+<path d="M60 312C130 302 170 150 200 142C230 150 270 302 340 312" fill="none" stroke="#A78BFA" stroke-width="1.5" stroke-dasharray="5 5"/>
+<circle cx="236" cy="178" r="6" fill="#05070D" stroke="#FBBF24" stroke-width="2"/><path d="M236 178V150" stroke="#FBBF24" stroke-width="1.5"/>
+<text x="244" y="150" fill="#FBBF24" font-family="JetBrains Mono,monospace" font-size="12">gap ≥ 7%</text>
+<text x="268" y="246" fill="#5EEAD4" font-family="JetBrains Mono,monospace" font-size="11">fair value</text>
+<text x="300" y="336" fill="#A78BFA" font-family="JetBrains Mono,monospace" font-size="11">ask</text>
+</svg>
+</div>
+</header>
+
+<div class="notice" role="note">
+<span>Education only. No live buy or sell calls.</span>
+<span>Every signal shown is at least 30 days old.</span>
+<span>Not SEBI-registered advice.</span>
+<span>Astrology has no proven effect on prices.</span>
+</div>
+
+<section id="proof">
+<p class="eyebrow">WHY YOU CAN CHECK IT</p>
+<h2>Sealed the moment it happens</h2>
+<div class="grid3">
+<div class="card"><p class="mono" style="color:var(--cyan);margin:0">SEAL</p><h3 style="margin-top:14px;font-size:22px">A seal for every signal</h3><p>When the scanner records a trade, a fingerprint of it is posted at once to a <a id="chanLink" target="_blank" rel="noopener">public Telegram channel</a>. The fingerprint reveals nothing, and Telegram's timestamp can't be changed.</p></div>
+<div class="card"><p class="mono" style="color:var(--cyan);margin:0">CHAIN</p><h3 style="margin-top:14px;font-size:22px">Nothing can be removed</h3><p>Each seal includes the one before it. Deleting a losing trade or adding a winner later would break every seal after it.</p></div>
+<div class="card"><p class="mono" style="color:var(--cyan);margin:0">CHECK</p><h3 style="margin-top:14px;font-size:22px">Your browser checks it</h3><p>After 30 days the trade is opened. Your own browser recomputes its seal and shows ✓ with a link to the Telegram post from that day. The chart rule itself is sealed too.</p></div>
+</div>
+</section>
+
+<section id="how">
+<p class="eyebrow">HOW IT WORKS</p>
+<h2>Three steps, all on past data</h2>
+<div class="grid3">
+<div class="card"><p class="mono" style="color:var(--cyan);margin:0">01</p><h3 style="margin-top:14px;font-size:22px">Verify your mobile</h3><p>Through Telegram, in two taps. One account per number. No email, no password.</p></div>
+<div class="card"><p class="mono" style="color:var(--cyan);margin:0">02</p><h3 style="margin-top:14px;font-size:22px">Enter your birth details</h3><p>Date, time and place of birth. They stay on your device and are never uploaded.</p></div>
+<div class="card"><p class="mono" style="color:var(--cyan);margin:0">03</p><h3 style="margin-top:14px;font-size:22px">Replay past signals</h3><p>See which recorded trades your chart would have picked, and how every one really ended, losses included.</p></div>
+</div>
+</section>
+
+<section id="replay">
+<p class="eyebrow">FREE · PERSONAL CHART REPLAY</p>
+<h2>Judge it on your own name</h2>
+<div class="cols">
+
+<div class="card" id="signin">
+<h3 style="font-size:22px">Sign in</h3>
+<p>Tap below. Telegram opens and asks you to share your mobile number. Then come back to this page; it continues by itself.</p>
+<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:20px">
+<button class="btn" id="tgBtn" type="button">Verify with Telegram</button>
+<a class="hidden" id="tgLink" target="_blank" rel="noopener">Open Telegram again</a>
+</div>
+<p class="msg" id="signMsg" role="status" style="margin-top:14px"></p>
+</div>
+
+<div class="card hidden" id="profile">
+<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:18px">
+<h3 style="font-size:22px">Your details</h3>
+<span class="mono" style="font-size:13px;color:var(--dim)" id="who"></span>
+</div>
+<form class="fields" id="pform">
+<label>Name<input name="name" required autocomplete="given-name"></label>
+<label>Full name<input name="fullName" autocomplete="name"></label>
+<label>Date of birth<input name="dob" type="date" required></label>
+<label>Time of birth<input name="tob" type="time" required></label>
+<label>Place of birth<input name="pob" required placeholder="e.g. Pune"></label>
+<label>City you trade from<input name="city" placeholder="e.g. Mumbai"></label>
+<label class="full">Broker<select name="broker"><option>Upstox</option><option>Zerodha</option><option>Angel One</option><option>Groww</option><option>Dhan</option><option>ICICI Direct</option><option>Other</option></select></label>
+<button class="btn full" style="grid-column:1/-1" type="submit" id="saveBtn">Save and run my replay</button>
+</form>
+<p class="msg" id="pMsg" role="status" style="margin-top:12px"></p>
+<p style="font-size:12px;color:var(--dim);margin:8px 0 0">Your name, city and broker are saved with your account. Date, time and place of birth stay only in this browser. <a href="#" id="signOut">Sign out</a></p>
+</div>
+
+<div class="card" id="result" style="display:flex;flex-direction:column;gap:16px">
+<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+<h3 style="font-size:22px">Your replay</h3>
+<span class="mono" style="font-size:12px;color:var(--dim)">signals 30+ days old · P/L at bid, before charges</span>
+</div>
+<p class="msg" id="natalLine" style="margin:0"></p>
+<p class="msg" id="proofLine" style="margin:0"></p>
+<div class="stats">
+<div class="stat"><p class="k">Picked by your chart</p><p class="v" id="sPick">—</p><p class="s" id="sPick2"></p></div>
+<div class="stat"><p class="k">Not picked</p><p class="v" id="sSkip">—</p><p class="s" id="sSkip2"></p></div>
+<div class="stat"><p class="k">All signals</p><p class="v" id="sAll">—</p><p class="s" id="sAll2"></p></div>
+</div>
+<div class="card hidden" id="lossBox" style="border-color:#3B2F12;background:#0F0C05;padding:20px">
+<h3 style="font-size:18px;font-family:Inter">More than 40% of your picked trades lost money</h3>
+<ul style="margin:10px 0 0;padding-left:18px;color:#E5D3A8">
+<li>Don't use these signals with real money yet. Keep watching the record for a few more weeks.</li>
+<li>Compare "Picked by your chart" with "All signals". If picking doesn't beat all signals, the chart filter adds nothing for you.</li>
+<li>Keep position size small, and never raise it to recover a loss.</li>
+<li>Changing your broker, city, mobile number or name won't change this result: none of them enter the calculation. Only the signals and your birth Moon do.</li>
+</ul>
+</div>
+<div class="empty" id="emptyBox">Sign in and add your birth details to run your replay.</div>
+<div class="tablebox hidden" id="tableBox">
+<table><thead><tr><th>Date</th><th>Option</th><th>Signal</th><th>Your chart</th><th>Tara</th><th>Result %</th><th>Exit</th><th>Proof</th></tr></thead><tbody id="tbody"></tbody></table>
+</div>
+</div>
+
+</div>
+</section>
+
+<section id="learn">
+<p class="eyebrow">LEARN THE METHOD · FREE</p>
+<h2>How Bramashtra works</h2>
+<details><summary><span class="mono">01</span>Why option prices lag</summary><div>An option's fair value can be worked out from the stock price, the strike, time to expiry and volatility. When the stock moves, option quotes often take a few seconds to catch up, so for a moment the ask can sit below fair value. The scanner prices every strike near the money two ways, with Black-76 and with Bachelier, using a volatility smile fitted across nearby strikes instead of one flat volatility.</div></details>
+<details><summary><span class="mono">02</span>The three signals</summary><div><ul><li><b>SMILE:</b> both pricing models agree the ask is at least 7% below fair value.</li><li><b>STALE:</b> the stock moved at least 0.10% since the last scan and the option quote did not follow; re-priced at the new spot with its old volatility, the gap is at least 7%.</li><li><b>PARITY:</b> the call and put at the same strike disagree with the other strikes' implied forward. It only confirms, never triggers alone.</li></ul></div></details>
+<details><summary><span class="mono">03</span>Filters that remove fake gaps</summary><div>On thinly traded stock options, most "gaps" are just the bid-ask spread: buy at the ask, and the bid is already 5% lower. The filters that matter are a minimum size at the best bid and ask (3 lots), a maximum spread (3%), the last trade close to the quote, a gap at least three times the spread, a minimum premium, and one alert per stock per day. Without them the early records lost about 3% per trade.</div></details>
+<details><summary><span class="mono">04</span>Entry and exit rules</summary><div>A gap must last 20 seconds and appear in two scans before it counts. After entry there is a 60-second hold, except an emergency exit if the price falls 15%. Then the first rule hit wins: target (the most conservative fair value), a stop-loss that tightens toward the entry over time, a 5-minute time stop, the gap closing, fair value falling below entry, implied volatility dropping 10%, or the opposite leg at the same strike converging.</div></details>
+<details><summary><span class="mono">05</span>Risk rules</summary><div>One open trade at a time. A target hit ends the day. Two stop-losses in a day pause trading for one or two days. Position size never goes up to recover a loss. These rules exist because the fastest way to lose money is chasing yesterday's loss with a bigger trade.</div></details>
+<details><summary><span class="mono">06</span>The astrology layer</summary><div>The scanner's own layer reads the market mood (Moon phase and nakshatra, hora, Rahu Kaal, Choghadiya), the planet linked to each sector, and the company's name and listing chart. The personal replay on this site adds your chart: a signal is "picked" when, at that moment, both Tara Bala (the Moon's nakshatra counted from your birth nakshatra: Sampat, Kshema, Sadhana, Mitra or Param Mitra) and Chandra Bala (the Moon's sign counted from your birth Moon sign: 1st, 3rd, 6th, 7th, 10th or 11th) are favourable. No study shows this predicts prices; the replay lets you test it on real records.</div></details>
+<details><summary><span class="mono">07</span>Running the scanner yourself</summary><div>The scanner is open code (<a id="repoLink" target="_blank" rel="noopener">see it on GitHub</a>). It needs an Upstox analytics token (read-only, valid one year), a Telegram bot for alerts, and a free GitHub Actions schedule or a small server. Run it in dry-run mode first, then paper trade for several weeks before risking money.</div></details>
+<details><summary><span class="mono">08</span>Reading your records</summary><div>Judge a rule by its win rate and average result after brokerage, taxes and slippage, never by its best trades. Compare signal types and exit reasons separately. If bigger gaps don't do better than small ones, the gaps are probably noise. Stop using any rule that loses money over a few hundred trades, however good the idea behind it sounds.</div></details>
+</section>
+
+<section id="rules">
+<p class="eyebrow">RISK RULES</p>
+<h2>Built to stop loss-chasing</h2>
+<div class="rules">
+<div><h3>One trade at a time</h3><p>No new signal until the open one closes.</p></div>
+<div><h3>Stop after a target</h3><p>A target hit ends the day.</p></div>
+<div><h3>Pause after two losses</h3><p>Two stop-losses in a day pause it for one or two days, so there is time to think.</p></div>
+<div><h3>Never size up to recover</h3><p>Same position size after a loss, every time.</p></div>
+</div>
+</section>
+
+<footer>
+<p class="brand" style="font-size:14px;margin:0 0 10px">BRAMASHTRA</p>
+<p style="margin:0;max-width:900px">Bramashtra is a free educational project. It does not give buy, sell or hold recommendations and is not registered with SEBI as an investment adviser or research analyst. Signals are shown only after 30 days, as a record of what the software did. Results are at the bid, before brokerage, taxes and slippage. Options trading carries a high risk of loss. Astrology is presented as a belief system with no proven effect on prices.</p>
+</footer>
+</div>
+
+<script>
+(function () {
+  var C = window.BZ, $ = function (id) { return document.getElementById(id); };
+  var store = {
+    get: function (k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    del: function (k) { try { localStorage.removeItem(k); } catch (e) {} }
+  };
+  var token = store.get("bz_token"), poll = null, records = null;
+  $("repoLink").href = "https://github.com/" + C.REPO;
+  $("chanLink").href = "https://t.me/" + C.SEAL_CHANNEL;
+  var GENESIS = "0000000000000000000000000000000000000000000000000000000000000000";
+  function sha256(text) {
+    return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)).then(function (b) {
+      return Array.from(new Uint8Array(b), function (x) { return x.toString(16).padStart(2, "0"); }).join("");
+    });
+  }
+
+  function api(path, opts) {
+    opts = opts || {}; opts.headers = opts.headers || {};
+    if (token) opts.headers.authorization = "Bearer " + token;
+    if (opts.body) opts.headers["content-type"] = "application/json";
+    return fetch(C.WORKER_URL + path, opts).then(function (r) { return r.json(); });
+  }
+  function say(el, text, cls) { el.textContent = text; el.className = "msg" + (cls ? " " + cls : ""); }
+
+  /* ---------- sign in ---------- */
+  $("tgBtn").onclick = function () {
+    $("tgBtn").disabled = true; say($("signMsg"), "Creating your sign-in link…");
+    var win = window.open("about:blank", "_blank");
+    api("/start", { method: "POST" }).then(function (r) {
+      if (!r.ok) throw new Error();
+      var link = "https://t.me/" + C.BOT_USERNAME + "?start=" + r.code;
+      if (win) win.location = link; else location.href = link;
+      $("tgLink").href = link; $("tgLink").classList.remove("hidden");
+      say($("signMsg"), "Waiting for you to share your number in Telegram…");
+      var tries = 0;
+      clearInterval(poll);
+      poll = setInterval(function () {
+        if (++tries > 150) { clearInterval(poll); $("tgBtn").disabled = false; say($("signMsg"), "The link expired. Tap the button to try again.", "err"); return; }
+        api("/status?code=" + r.code).then(function (s) {
+          if (s.state === "verified") { clearInterval(poll); token = s.token; store.set("bz_token", token); signedIn(s.user); }
+          else if (s.state === "expired") { clearInterval(poll); $("tgBtn").disabled = false; say($("signMsg"), "The link expired or this number already has another account.", "err"); }
+        }).catch(function () {});
+      }, 2000);
+    }).catch(function () {
+      if (win) win.close();
+      $("tgBtn").disabled = false; say($("signMsg"), "Couldn't reach the sign-in service. Please try again.", "err");
+    });
+  };
+
+  function signedIn(user) {
+    $("signin").classList.add("hidden"); $("profile").classList.remove("hidden");
+    $("navSign").textContent = "My replay"; $("who").textContent = user.phone;
+    var f = $("pform"), b = store.get("bz_birth") || {};
+    f.name.value = user.name || ""; f.fullName.value = user.fullName || ""; f.city.value = user.city || "";
+    if (user.broker) f.broker.value = user.broker;
+    f.dob.value = b.dob || ""; f.tob.value = b.tob || ""; f.pob.value = b.pob || "";
+    if (b.dob && b.tob && b.tz) run(b);
+  }
+
+  $("signOut").onclick = function (e) {
+    e.preventDefault(); token = null; store.del("bz_token"); store.del("bz_birth"); location.reload();
+  };
+
+  /* ---------- profile + replay ---------- */
+  $("pform").onsubmit = function (e) {
+    e.preventDefault();
+    var f = e.target; $("saveBtn").disabled = true; say($("pMsg"), "Finding your place of birth…");
+    var place = f.pob.value.trim();
+    var geo = fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=" + encodeURIComponent(place))
+      .then(function (r) { return r.json(); });
+    var save = api("/profile", { method: "POST", body: JSON.stringify({ name: f.name.value, fullName: f.fullName.value,
+      city: f.city.value, broker: f.broker.value }) });
+    Promise.all([geo, save]).then(function (res) {
+      var g = res[0].results && res[0].results[0];
+      if (!g) throw new Error("place");
+      if (!res[1].ok) throw new Error("save");
+      var b = { dob: f.dob.value, tob: f.tob.value, pob: place, tz: g.timezone, placeName: g.name + (g.admin1 ? ", " + g.admin1 : "") + ", " + g.country };
+      store.set("bz_birth", b);
+      say($("pMsg"), "Saved. Birth place: " + b.placeName + ".", "ok");
+      run(b);
+    }).catch(function (err) {
+      say($("pMsg"), err.message === "place" ? "Couldn't find that place. Try the nearest city name." : "Couldn't save. Please try again.", "err");
+    }).then(function () { $("saveBtn").disabled = false; });
+  };
+
+  function loadRecords() {
+    if (records) return Promise.resolve(records);
+    var raw = "https://raw.githubusercontent.com/" + C.REPO + "/records/data/";
+    function text(u) { return fetch(u).then(function (r) { return r.ok ? r.text() : ""; }).catch(function () { return ""; }); }
+    return fetch("https://api.github.com/repos/" + C.REPO + "/contents/data?ref=records")
+      .then(function (r) { if (!r.ok) throw new Error("records"); return r.json(); })
+      .then(function (list) {
+        var csvs = list.filter(function (x) { return /^signals_.*\.csv$/.test(x.name); });
+        var seals = list.filter(function (x) { return /^seals_.*\.jsonl$/.test(x.name); });
+        return Promise.all([
+          Promise.all(csvs.map(function (x) { return text(x.download_url); })),
+          Promise.all(seals.map(function (x) { return text(x.download_url); })),
+          text(raw + "chain.txt"), text(raw + "rule_seals.txt"), text("replay.js")
+        ]);
+      })
+      .then(function (res) {
+        var rows = [];
+        res[0].forEach(function (t) { rows = rows.concat(Replay.parseCSV(t)); });
+        var chain = {};
+        res[2].split("\n").forEach(function (ln) { var p = ln.trim().split(/\s+/); if (p.length >= 3) chain[+p[0]] = { seal: p[2], msg: p[3] }; });
+        var checks = [];
+        res[1].forEach(function (t) {
+          t.split("\n").forEach(function (line) {
+            if (!line.trim()) return;
+            var o; try { o = JSON.parse(line); } catch (e) { return; }
+            var prev = o.seq === 1 ? GENESIS : (chain[o.seq - 1] || {}).seal;
+            checks.push(sha256(prev + "\n" + line).then(function (h) {
+              var c = chain[o.seq];
+              return { key: o.row.ts + "|" + o.row.event + "|" + o.row.label, seq: o.seq, ok: !!c && c.seal === h,
+                msg: c && c.msg, row: o.row };
+            }));
+          });
+        });
+        return Promise.all([Promise.all(checks), sha256(res[4])]).then(function (r2) {
+          var proof = {};
+          r2[0].forEach(function (c) { proof[c.key] = c; });
+          var rule = null;
+          res[3].split("\n").forEach(function (ln) { var p = ln.trim().split(/\s+/); if (p[1] === r2[1] && !rule) rule = { when: new Date(p[0]), msg: p[2] }; });
+          // a deleted trade leaves a hole: a seal in the public chain with no opened line
+          var seen = r2[0].map(function (c) { return c.seq; }), top = Math.max.apply(null, seen.concat([0]));
+          var lo = Math.min.apply(null, seen.concat([top])), missing = 0;
+          for (var q = lo; q <= top; q++) if (seen.indexOf(q) < 0 && chain[q]) missing++;
+          records = { rows: rows, proof: proof, rule: rule, missing: missing };
+          return records;
+        });
+      });
+  }
+
+  function fmt(s) { return s.n ? (s.avg >= 0 ? "+" : "") + s.avg.toFixed(2) + "%" : "—"; }
+  function sub(s) { return s.n ? s.n + " trades · " + s.win.toFixed(0) + "% won" : "no trades"; }
+
+  function run(b) {
+    var birthUtc = Replay.zonedToUtc(b.dob, b.tob, b.tz), nat = Replay.natal(birthUtc);
+    say($("natalLine"), "Your birth Moon: " + nat.nakName + " nakshatra, " + nat.rashiName + " rashi.");
+    $("emptyBox").textContent = "Loading the scanner's records…"; $("emptyBox").classList.remove("hidden");
+    loadRecords().then(function (rec) {
+      var rows = rec.rows, now = new Date(), list = Replay.trades(rows, now, C.MIN_AGE_DAYS);
+      if (!list.length) {
+        var first = rows.filter(function (r) { return r.event === "BUY"; }).map(function (r) { return r.ts; }).sort()[0];
+        var opens = first ? new Date(new Date(first).getTime() + C.MIN_AGE_DAYS * 864e5) : null;
+        $("emptyBox").textContent = opens
+          ? "No signal is 30 days old yet. Your replay fills in from " + opens.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) + ", and grows every day after."
+          : "The scanner has no recorded signals yet.";
+        $("tableBox").classList.add("hidden");
+        return;
+      }
+      var r = Replay.replay(nat, list);
+      var nOk = 0, nSealed = 0;
+      r.rows.forEach(function (x) {
+        var t = x.trade, b = rec.proof[t.buyTs + "|BUY|" + t.label], e = rec.proof[t.exitTs + "|EXIT|" + t.label];
+        if (!b && !e) { x.proof = null; return; }
+        // both seals must check out AND the numbers shown must be the sealed numbers
+        var same = b && e && +b.row.entry === t.entry && +e.row.pnl_pct === t.pnl && +e.row.exit_px === t.exit
+          && e.row.reason === t.reason;
+        x.proof = { ok: !!(b && e && b.ok && e.ok && same), seq: (b || e).seq, msg: (b || e).msg };
+        nSealed++; if (x.proof.ok) nOk++;
+      });
+      say($("proofLine"), nSealed
+        ? nOk + " of " + nSealed + " sealed trades match their public seal" + (nOk === nSealed ? " ✓" : " — " + (nSealed - nOk) + " do not")
+          + (list.length > nSealed ? " · " + (list.length - nSealed) + " older trades were recorded before sealing began" : "")
+        : "These trades were recorded before sealing began, so they have no seal.", nSealed && nOk < nSealed ? "err" : "");
+      if (rec.missing) {
+        $("proofLine").textContent += " · " + rec.missing + " public seals have no opened trade (records missing)";
+        $("proofLine").className = "msg err";
+      }
+      if (rec.rule) {
+        var after = r.rows.filter(function (x) { return x.picked && x.trade.when >= rec.rule.when; }).map(function (x) { return x.trade; });
+        var sa = Replay.stats(after);
+        $("proofLine").textContent += " · Chart rule sealed " + rec.rule.when.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+          + (sa.n ? "; your picks since then: " + fmt(sa) + " over " + sa.n + " trades" : "; no picks since then yet");
+      }
+      var lost = r.picked.n ? 100 - r.picked.win : 0;
+      $("lossBox").classList.toggle("hidden", !(r.picked.n >= 10 && lost > 40));
+      [["sPick", r.picked], ["sSkip", r.skipped], ["sAll", r.all]].forEach(function (p) {
+        $(p[0]).textContent = fmt(p[1]); $(p[0]).className = "v" + (p[1].n && p[1].avg < 0 ? " neg" : "");
+        $(p[0] + "2").textContent = sub(p[1]);
+      });
+      var tb = $("tbody"); tb.textContent = "";
+      r.rows.slice().reverse().forEach(function (x) {
+        var t = x.trade, tr = document.createElement("tr");
+        [t.when.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }), t.label, t.types,
+          null, x.taraName, null, t.reason, null].forEach(function (v, i) {
+          var td = document.createElement("td");
+          if (i === 3) { var s = document.createElement("span"); s.className = "tag" + (x.picked ? " pick" : ""); s.textContent = x.picked ? "Picked" : "Not picked"; td.appendChild(s); }
+          else if (i === 5) { td.className = "num " + (t.pnl > 0 ? "pos" : "neg"); td.textContent = (t.pnl > 0 ? "+" : "") + t.pnl.toFixed(2); }
+          else if (i === 7) {
+            if (!x.proof) td.textContent = "—";
+            else if (!x.proof.ok) { td.textContent = "✗ #" + x.proof.seq; td.className = "neg"; }
+            else if (x.proof.msg && x.proof.msg !== "-") {
+              var a = document.createElement("a"); a.href = "https://t.me/" + C.SEAL_CHANNEL + "/" + x.proof.msg;
+              a.target = "_blank"; a.rel = "noopener"; a.textContent = "✓ #" + x.proof.seq; td.appendChild(a);
+            } else td.textContent = "✓ #" + x.proof.seq;
+          }
+          else td.textContent = v;
+          tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+      $("emptyBox").classList.add("hidden"); $("tableBox").classList.remove("hidden");
+    }).catch(function () {
+      $("emptyBox").textContent = "Couldn't load the scanner's records right now. Please refresh in a minute.";
+    });
+  }
+
+  if (token) api("/me").then(function (r) { if (r.ok) signedIn(r.user); else { token = null; store.del("bz_token"); } }).catch(function () {});
+})();
+</script>
+</body>
+</html>

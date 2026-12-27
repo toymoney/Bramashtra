@@ -42,6 +42,13 @@ jobs:
           key: scanner-state-none
           restore-keys: scanner-state-
 
+      - name: Restore today's records (so this shift appends and the seal chain continues)
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RECORDS_KEY: ${{ secrets.RECORDS_KEY }}
+        run: bash scripts/pull_records.sh
+
       - name: Run scanner
         id: scan
         env:
@@ -55,7 +62,7 @@ jobs:
           MARKET_DAYS: "0,1,2,3,4,5"
           DATA_MODE: "quotes"        # batched market quotes (chain = old one-call-per-name mode)
           CYCLE_SEC: "10"            # one pass over all liquid names every ~10 s
-          ASTRO_MODE: "select"       # off | tag (words in alert only) | gate (drop Avoid) | select (only Favourable)
+          ASTRO_MODE: "tag"          # off | tag (words in alert only) | gate (drop Avoid) | select (only Favourable)
           ASTRO_REQUIRE_ALIGN: "1"   # a call needs a bullish reading, a put a bearish one
           ENTRY_HOLD_SEC: "20"       # the gap must persist this long (and in >= 2 cycles) before the BUY alert
           ENTRY_MIN_OBS: "2"
@@ -63,6 +70,24 @@ jobs:
           TIME_STOP_SEC: "300"       # time stop (was 120 s)
           MAX_HOT: "80"              # names polled every cycle (API budget); the rest every 30th cycle
           OPS_MESSAGES: "1"          # 0 = only BUY and SL alerts (no start / day-summary notices)
+          # --- fewer, better alerts (each was 0 = OFF) ---
+          MIN_LOTS: "3"              # best bid AND ask must each show >= 3 lots
+          MAX_SPREAD_PCT: "0.03"     # spread <= 3% of mid
+          LTP_BAND: "0.04"           # last trade within 4% of the quote (no orphan orders)
+          MIN_GAP_SPREAD_MULT: "3"   # gap must be >= 3x the spread
+          STRONG_GAP: "0.10"         # two signal types agree, or one type with a gap >= 10%
+          MIN_PREMIUM: "5"           # skip options under Rs 5
+          ONE_PER_STOCK_DAY: "1"     # at most one signal per stock per day
+          # --- your own birth chart (BIRTH_DATE / BIRTH_TIME secrets) ---
+          ASTRO_PERSONAL: "select"   # off | tag | select = send only when your Tara Bala AND Chandra Bala are favourable
+          BIRTH_DATE: ${{ secrets.BIRTH_DATE }}
+          BIRTH_TIME: ${{ secrets.BIRTH_TIME }}
+          BIRTH_TZ: "Asia/Kolkata"
+          # --- risk rules on sent alerts ---
+          RISK_RULES: "1"            # one trade at a time, stop after a target, pause 0-2 days after 2 stop-losses
+          # --- seals + quiet public logs ---
+          SEAL_CHAT_ID: ${{ secrets.SEAL_CHAT_ID }}   # public Telegram channel, e.g. @bramashtra_seals
+          LOG_LEVEL: "WARNING"       # the public Actions log must not show today's trades
         run: python -u -m gap_scanner.scanner
 
       - name: Save state for next shift
@@ -78,22 +103,10 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          RECORDS_KEY: ${{ secrets.RECORDS_KEY }}
+          TG: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: bash scripts/push_records.sh
-
-      - name: Records summary
-        if: always()
-        continue-on-error: true
-        run: python -m gap_scanner.report data
-
-      - name: Upload records (backup copy)
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: records-${{ github.run_id }}
-          path: data/
-          if-no-files-found: ignore
-          retention-days: 30
 
       - name: Tell me if the run crashed
         if: failure()

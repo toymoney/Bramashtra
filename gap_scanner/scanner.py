@@ -24,14 +24,14 @@ pip install requests numpy scipy
 env: UPSTOX_ACCESS_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 Not investment advice. Paper-trade first.
 """
-import os, io, gzip, json, csv, sys, time, math, logging, collections, datetime as dt
+import os, io, gzip, json, csv, sys, time, math, random, logging, collections, datetime as dt
 from urllib.parse import quote as urlquote
 import requests
 import numpy as np
 try:
-    from . import astro
+    from . import astro, personal, seal
 except ImportError:                 # run as a plain script
-    import astro
+    import astro, personal, seal
 from scipy.stats import norm
 from scipy.optimize import brentq
 
@@ -131,15 +131,26 @@ ASTRO_REQUIRE_ALIGN = os.environ.get("ASTRO_REQUIRE_ALIGN", "1") == "1"   # call
 ASTRO_TAG = os.environ.get("ASTRO_TAG", "1") == "1"        # add a words-only astro line to BUY alerts
 OPS_MESSAGES = os.environ.get("OPS_MESSAGES", "1") == "1"   # start / day-summary / paused notices        # keep running day after day (VPS/Docker)
 
+# --- fewer, better alerts ---
+MIN_PREMIUM = float(os.environ.get("MIN_PREMIUM", "0"))              # skip options priced below this (Rs); 0 = OFF
+ONE_PER_STOCK_DAY = os.environ.get("ONE_PER_STOCK_DAY", "0") == "1"  # at most one signal per underlying per day
+# --- personal birth chart (BIRTH_DATE / BIRTH_TIME / BIRTH_TZ secrets) ---
+ASTRO_PERSONAL = os.environ.get("ASTRO_PERSONAL", "off")             # off | tag (line in alert) | select (send only picked)
+# --- risk rules on SENT alerts (silent paper trades are still recorded) ---
+RISK_RULES = os.environ.get("RISK_RULES", "0") == "1"                # one at a time, stop after target, pause after 2 SL
+RISK_FILE = os.environ.get("RISK_FILE", "state/risk.json")           # carried across days
+# --- seals: public proof that each recorded signal existed at that moment ---
+SEAL_CHAT_ID = os.environ.get("SEAL_CHAT_ID", "")                    # public Telegram channel; empty = OFF
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 BASE = "https://api.upstox.com/v2"
 HDR = {"Accept": "application/json", "Authorization": f"Bearer {UPSTOX_TOKEN}"}
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+logging.basicConfig(level=getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO),
+                    format="%(asctime)s %(message)s")
 log = logging.getLogger("gap")
 
 # ---------------- recording ----------------
 SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
-                 "sl", "pair", "seen_s", "astro_state", "astro_verdict", "astro_direction", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s"]
+                 "sl", "pair", "seen_s", "astro_state", "astro_verdict", "astro_direction", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s", "personal", "seal"]
 stats = {"BUY": 0, "EXIT": 0}
 
 def record(event, **kw):
@@ -150,6 +161,8 @@ def record(event, **kw):
         path = os.path.join(DATA_DIR, f"signals_{now_ist().date().isoformat()}.csv")
         new = not os.path.exists(path)
         row = {"ts": now_ist().isoformat(timespec="seconds"), "event": event, **kw}
+        if event in ("BUY", "EXIT") and SEALER.enabled:
+            row["seal"] = SEALER.seal({k: row[k] for k in SIGNAL_FIELDS if k in row and k != "seal"})
         with open(path, "a", newline="") as f:
             w = csv.DictWriter(f, fieldnames=SIGNAL_FIELDS, extrasaction="ignore")
             if new:
@@ -157,6 +170,9 @@ def record(event, **kw):
             w.writerow(row)
     except Exception as e:
         log.warning("record failed: %s", e)
+
+SEALER = seal.Sealer(DATA_DIR, TG_TOKEN, SEAL_CHAT_ID, DRY_RUN)
+CHART = personal.from_env()
 
 # ---------------- plumbing ----------------
 class TokenError(Exception):
@@ -529,7 +545,66 @@ def smile_normal(tabn, i, K, F):
 open_signals, cooldown_until, liq_hot, next_due, snaps = {}, {}, {}, {}, {}
 liq_score = {}                                         # ATM top-of-book depth in lots (liquidity rank)
 pending = {}                                           # option key -> gap seen but not yet persistent
-alert_state = {"date": "", "n": 0, "last": 0.0, "plan": ""}        # daily alert cap + spacing
+alert_state = {"date": "", "n": 0, "last": 0.0, "plan": "", "names": []}   # daily alert cap + spacing
+risk = {"date": "", "targets": 0, "sls": 0, "pause_until": ""}     # risk rules on sent alerts
+
+def stock_done(name):
+    """ONE_PER_STOCK_DAY: this underlying already produced a signal today."""
+    return ONE_PER_STOCK_DAY and alert_state.get("date") == now_ist().date().isoformat() \
+        and name in alert_state.get("names", [])
+
+def load_risk():
+    try:
+        risk.update(json.load(open(RISK_FILE)))
+    except Exception:
+        pass
+
+def save_risk():
+    try:
+        os.makedirs(os.path.dirname(RISK_FILE) or ".", exist_ok=True)
+        json.dump(risk, open(RISK_FILE, "w"))
+    except Exception as e:
+        log.warning("save_risk: %s", e)
+
+def risk_gate():
+    """Why a new alert must not be sent now ('' = send)."""
+    if not RISK_RULES:
+        return ""
+    now, today = now_ist(), now_ist().date().isoformat()
+    if risk.get("pause_until") and now.isoformat() < risk["pause_until"]:
+        return "paused"
+    if risk.get("date") != today:
+        risk.update(date=today, targets=0, sls=0)
+    if any(not s.get("silent") for s in open_signals.values()):
+        return "busy"                         # one sent trade at a time
+    if risk["targets"] >= 1:
+        return "done"                         # a target ends the day
+    if risk["sls"] >= 2:
+        return "paused"
+    return ""
+
+def _next_market_day(d):
+    d += dt.timedelta(days=1)
+    while d.weekday() not in MARKET_DAYS:
+        d += dt.timedelta(days=1)
+    return d
+
+def pause_after_losses():
+    """Two stop-losses: no more alerts today, then a pause of random length so there is time to think."""
+    choice = random.choices(["0", "1", "1.5", "2"], weights=[20, 35, 20, 25])[0]
+    d = _next_market_day(now_ist().date())
+    hhmm = SESSION_START
+    for _ in range({"0": 0, "1": 1, "1.5": 1, "2": 2}[choice]):
+        d = _next_market_day(d)
+    if choice == "1.5":
+        hhmm = "12:30"
+    t = _hm(hhmm)
+    until = dt.datetime(d.year, d.month, d.day, t.hour, t.minute, tzinfo=IST)
+    risk["pause_until"] = until.isoformat()
+    save_risk()
+    when = until.strftime("%a %d %b, %I:%M %p").replace(" 0", " ")
+    telegram("Two stop-losses today. Alerts are paused until " + when +
+             ", so there is time to step back.\nPlease don't increase your position size to recover the loss.")
 last_S = {}                                            # last spot per underlying (window centring)
 live_state = {"seen": False, "last_change": 0.0}   # has any spot price actually moved this shift?
 
@@ -586,10 +661,23 @@ def close_signal(key, s, name, res, bid, opp_q, held):
         telegram(f"TIME EXIT: EXIT {s['label']} at {bid:.2f}")
     else:
         telegram(f"TARGET HIT: EXIT {s['label']} at {bid:.2f}")
+    if RISK_RULES and not s.get("silent"):
+        today = now_ist().date().isoformat()
+        if risk.get("date") != today:
+            risk.update(date=today, targets=0, sls=0)
+        if verb == "SL":
+            risk["sls"] += 1
+            if risk["sls"] == 2:
+                pause_after_losses()
+        elif verb == "TARGET HIT":
+            risk["targets"] += 1
+            telegram("Target reached. No more alerts today.")
+        save_risk()
     pnl = (bid - s["entry"]) / s["entry"] * 100 if bid else ""
     record("EXIT", symbol=name, label=s["label"], types=s["types"], entry=s["entry"], reason=code,
            astro_state=s.get("astro_state", ""), astro_score=s.get("astro_score", ""),
-           exit_px=round(bid, 2) if bid else "", pnl_pct=round(pnl, 2) if bid else "", held_s=int(held))
+           exit_px=round(bid, 2) if bid else "", pnl_pct=round(pnl, 2) if bid else "", held_s=int(held),
+           personal=s.get("personal", ""))
     o = s.get("opp")
     if o:   # the opposite leg is only recorded (never alerted): short at bid, bought back at ask
         ask = opp_q["ask"] if opp_q else None
@@ -677,7 +765,8 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
             q = quote(side)
             if (not q or q["key"] in open_signals or cooldown_until.get(q["key"], 0) > time.time()
                     or q["oi"] < MIN_OI or (MAX_SPREAD_PCT and (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT)
-                    or not size_ok(name, q) or not ltp_ok(q) or not fresh_ok(q)):
+                    or not size_ok(name, q) or not ltp_ok(q) or not fresh_ok(q)
+                    or (MIN_PREMIUM and q["ask"] < MIN_PREMIUM) or stock_done(name)):
                 continue
             ask = q["ask"]
             hits = {}   # type -> (gap, fair)
@@ -808,7 +897,7 @@ def emit_signal(ctx):
         pending.pop(q["key"], None)
     today = now_ist().date().isoformat()
     if alert_state["date"] != today:
-        alert_state.update(date=today, n=0, last=0.0)
+        alert_state.update(date=today, n=0, last=0.0, names=[])
     if MAX_ALERTS_PER_DAY and alert_state["n"] >= MAX_ALERTS_PER_DAY:
         log.info("skip %s %s: daily alert cap reached", name, K)
         return False
@@ -856,12 +945,25 @@ def emit_signal(ctx):
             astro_state = "blocked" if bad else "allowed"
         except Exception as e:
             log.warning("astro failed for %s: %s", name, e)
-    silent = astro_state == "blocked"
+    # personal birth chart, then the risk rules: either can keep the alert silent (it is still recorded)
+    personal_tag, pb = "", None
+    if CHART and ASTRO_PERSONAL != "off":
+        try:
+            pb = CHART.balas(now_ist())
+            personal_tag = CHART.tag(now_ist())
+            if ASTRO_PERSONAL == "select" and not pb["picked"] and astro_state != "blocked":
+                astro_state = "personal"
+        except Exception as e:
+            log.warning("personal chart failed: %s", e)
+    if astro_state not in ("blocked", "personal"):
+        astro_state = risk_gate() or "allowed"
+    silent = astro_state != "allowed"
+    alert_state.setdefault("names", []).append(name)
     open_signals[q["key"]] = {"name": name, "label": label, "K": K, "cp": cp, "entry": entry,
                               "fair0": fair, "target": target, "t0": time.time(),
                               "types": best["types"], "entry_iv": entry_iv, "opp": opp, "silent": silent,
                               "astro_state": astro_state, "astro_score": ev["total"] if ev else "",
-                              "astro_verdict": ev["verdict"] if ev else ""}
+                              "astro_verdict": ev["verdict"] if ev else "", "personal": personal_tag}
     ratio = ctx["ratio"]
     record("BUY", symbol=name, label=label, strike=K, cp=cp, types=best["types"], entry=entry, seen_s=round(seen, 1),
            astro_state=astro_state, astro_verdict=ev["verdict"] if ev else "",
@@ -871,17 +973,20 @@ def emit_signal(ctx):
            fair=round(fair, 2), target=target, sl=sl, gap_pct=round(gap * 100, 2),
            spot=S, fwd=round(F, 2), iv_rv=round(ratio, 2) if ratio else "",
            quote_age_s=age_s(q.get("ts")), spot_age_s=spot_age,
-           fetch_ms=ctx["meta"].get("fetch_ms", ""), chain_ask=chain_ask)
+           fetch_ms=ctx["meta"].get("fetch_ms", ""), chain_ask=chain_ask, personal=personal_tag)
     if opp:
         record("SHADOW_OPEN", symbol=name, label=opp["label"], pair=label, strike=K, cp=opp["cp"],
                types=best["types"], entry=opp["entry"], fair=opp["fair"], target=opp["fair"],
                sl=opp["sl"] if opp["armed"] else "", spot=S, fwd=round(F, 2))
     if silent:
-        log.info("astro BLOCKED %s (%s): %s", label, ev["verdict"], ev["short"])
+        log.info("not sent %s: %s", label, astro_state)
         return False
     msg = f"BUY {label} at {entry:.2f}\nTarget {target:.2f} , SL next alert"
     if ASTRO_TAG and ev:
         msg += "\n" + ev["line"]                    # words only: Favourable / Neutral / Avoid + reasons
+    if pb:
+        msg += (f"\nYour chart: {pb['tara_name']} tara, Moon {pb['house']} from your Moon"
+                f" ({'favourable' if pb['picked'] else 'not favourable'})")
     telegram(msg)
     alert_state["n"] += 1
     alert_state["last"] = time.time()
@@ -958,6 +1063,7 @@ def interval_for(name):
     return INTERVAL_HOT if liq_hot.get(name, True) else INTERVAL_COLD
 
 def save_state():
+    save_risk()
     try:
         os.makedirs(os.path.dirname(STATE_FILE) or ".", exist_ok=True)
         with open(STATE_FILE, "w") as f:
@@ -993,8 +1099,8 @@ def daily_summary():
         rows = list(csv.DictReader(open(path)))
     except Exception:
         return "Day summary: no signals today."
-    sent = [r for r in rows if r.get("astro_state") != "blocked"]
-    blocked = [r for r in rows if r.get("astro_state") == "blocked"]
+    sent = [r for r in rows if r.get("astro_state") in ("allowed", "")]
+    blocked = [r for r in rows if r.get("astro_state") not in ("allowed", "")]
     buys = [r for r in sent if r["event"] == "BUY"]
     pnl = [float(r["pnl_pct"]) for r in sent if r["event"] == "EXIT" and r["pnl_pct"] != ""]
     bp = [float(r["pnl_pct"]) for r in blocked if r["event"] == "EXIT" and r["pnl_pct"] != ""]
@@ -1003,7 +1109,7 @@ def daily_summary():
         txt += (f", {len(pnl)} closed, win {100*sum(x>0 for x in pnl)/len(pnl):.0f}%, "
                 f"avg P/L {sum(pnl)/len(pnl):+.1f}% (at bid, before costs)")
     if blocked:
-        txt += (f"\nAstro-blocked (not sent): {sum(r['event']=='BUY' for r in blocked)} signals"
+        txt += (f"\nNot sent (recorded as paper trades): {sum(r['event']=='BUY' for r in blocked)} signals"
                 + (f", paper avg P/L {sum(bp)/len(bp):+.1f}%" if bp else ""))
     return txt
 
@@ -1040,7 +1146,10 @@ def run_session():
     stats["BUY"] = stats["EXIT"] = 0
     live_state.update({"seen": False, "last_change": 0.0})
     restored = load_state()
+    load_risk()
     if not restored:
+        if CHART and ASTRO_PERSONAL != "off":
+            ops(f"Personal chart filter: {ASTRO_PERSONAL} (birth Moon {CHART.describe()})")
         ops(f"Gap scanner started: {len(universe)} underlyings ({mode} mode), window {SESSION_START}-{SESSION_END} IST"
             + (" [DRY RUN]" if DRY_RUN else ""))
     by_runtime = False
