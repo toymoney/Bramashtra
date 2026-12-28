@@ -68,7 +68,7 @@ class Sealer:
                 log.warning("seal card failed: %s", e)
             msg_id = self._post(f"Bramashtra seal #{seq}\n{stamp}\n{digest}\nOpens on {opens}", card)
             with open(self.chain_path, "a") as f:
-                f.write(f"{seq} {self.now().isoformat(timespec='seconds')} {digest} {msg_id or '-'}\n")
+                f.write(f"{seq} {now.isoformat(timespec='seconds')} {digest} {msg_id or '-'}\n")   # same moment as the card
             self.seq, self.prev = seq, digest
             return str(seq)
         except Exception as e:                    # sealing must never stop the scanner

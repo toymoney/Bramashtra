@@ -142,3 +142,12 @@ def test_late_start_after_session_stops_quietly(h, monkeypatch, tmp_path):
     monkeypatch.setattr(g, "build_universe", lambda: (_ for _ in ()).throw(AssertionError("should not run")))
     g.run_session()
     assert h.msgs == [] and out.read_text() == "continue=false\n"
+
+def test_card_time_equals_chain_time(tmp_path):
+    clock = iter(dt.datetime(2026, 12, 28, 10, 39, 41 + i, tzinfo=g.IST) for i in range(10))
+    s = seal.Sealer(str(tmp_path), chat_id="@c", now=lambda: next(clock))
+    posted = []
+    s._post = lambda text, image=None: posted.append(text) or "1"
+    s.seal({"ts": "2026-12-28T10:39:41+05:30", "event": "BUY"})
+    chain_ts = open(tmp_path / "chain.txt").read().split()[1]
+    assert chain_ts[11:19] in posted[0]
