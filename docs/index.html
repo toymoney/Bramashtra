@@ -500,7 +500,7 @@ BRAMASHTRA</a>
   function showProof(x, rec) {
     var t = x.trade, pr = x.proof, body = $("pdBody"), links = $("pdLinks");
     body.textContent = ""; links.textContent = "";
-    var when = function (iso) { var d = new Date(iso); return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) + " on " + d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); };
+    var when = function (iso) { var d = new Date(iso); return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) + " on " + d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); };
     var grp = function (h) { return (h || "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim(); };
     $("pdSub").textContent = t.label + " · " + t.when.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " · result " + (t.pnl > 0 ? "+" : "") + t.pnl.toFixed(2) + "%";
     function check(ok, title, text, extra) {
