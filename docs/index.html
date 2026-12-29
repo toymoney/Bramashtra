@@ -3,10 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bramashtra · One method. Behind the seal.</title>
+<title>Bramashtra: One method. Behind the seal.</title>
+<meta property="og:title" content="Bramashtra. One method. Behind the seal.">
+<meta property="og:image" content="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/vault.webp">
 <meta name="description" content="The Bramashtra Method for NSE stock options. One method, one payment, for members only.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rozha+One&family=Mukta:wght@400;700&display=swap" rel="stylesheet">
 <script>
 /* ======= SETTINGS ======= */
 /* When the site is served by the Cloudflare Worker itself, leave WORKER_URL empty: the bot and seal channel
@@ -16,177 +19,120 @@ window.BZ = {
   BOT_USERNAME: "",                                          // filled from /config
   REPO: "toymoney/Bramashtra",                               // where the scanner's records branch lives
   MIN_AGE_DAYS: 30,                                          // signals are shown only after this many days
-  SEAL_CHANNEL: ""                                           // filled from /config
+  SEAL_CHANNEL: "",                                          // filled from /config
+  // Real messages from real buyers only, with their permission. The section appears once there is one.
+  // { text: "their words", name: "Name, City" }
+  REVIEWS: []
 };
 </script>
 <script src="replay.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
-:root{--bg:#05070D;--panel:#0A0F1A;--line:#1F2A40;--line2:#2A3550;--text:#E6EAF2;--mute:#AAB3C5;--dim:#8A94A8;--cyan:#5EEAD4;--violet:#A78BFA;--amber:#FBBF24;--red:#F87171}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.6;background-image:radial-gradient(circle at 1px 1px,#151C2B 1px,transparent 0);background-size:28px 28px}
-a{color:var(--cyan);text-decoration:none}a:hover{color:#A5F3FC}
-.wrap{max-width:1200px;margin:0 auto;padding:0 24px}
-h1,h2,h3{font-family:"Space Grotesk",sans-serif;line-height:1.12;margin:0}
-.eyebrow{font-family:"JetBrains Mono",monospace;font-size:13px;letter-spacing:.2em;color:var(--violet);margin:0 0 12px}
-.mono{font-family:"JetBrains Mono",monospace}
-nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding:20px 0;border-bottom:1px solid #1A2233}
-.brand{display:flex;align-items:center;gap:12px;color:var(--text);font-family:"Space Grotesk";font-weight:700;font-size:20px;letter-spacing:.18em}
-.links{display:flex;flex-wrap:wrap;gap:24px;font-size:15px}.links a{color:var(--mute)}
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 24px;border-radius:8px;font:600 16px Inter,sans-serif;cursor:pointer;border:1px solid var(--cyan);background:var(--cyan);color:var(--bg)}
-.btn.ghost{background:transparent;color:var(--text);border-color:var(--line2)}
-.btn.small{min-height:44px;padding:0 18px;font-size:15px;background:transparent;color:var(--cyan)}
-.btn:disabled{opacity:.5;cursor:wait}
-section{padding:88px 0 0}
-.hero{display:flex;flex-wrap:wrap;gap:48px;align-items:center;padding-top:80px}
-.hero h1{font-size:clamp(38px,6vw,58px);letter-spacing:-.02em}
-.lead{font-size:19px;color:var(--mute);max-width:560px;margin:24px 0 0}
-.notice{border:1px solid #3B2F12;background:#0F0C05;border-radius:12px;padding:18px 22px;display:flex;flex-wrap:wrap;gap:8px 28px;font-size:14px;color:#E5D3A8;margin-top:64px}
-.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
-.card{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:26px}
-.card p{color:var(--mute);margin:8px 0 0}
-h2{font-size:clamp(30px,4vw,40px);margin-bottom:32px}
-.cols{display:flex;flex-wrap:wrap;gap:24px}.cols>*{flex:1 1 380px;min-width:0}
-form.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--mute)}
-label.full{grid-column:1/-1}
-input,select{font:inherit;font-size:15px;min-height:46px;padding:0 14px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);color:var(--text);color-scheme:dark}
-input:focus,select:focus,.btn:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-.msg{font-size:14px;color:var(--mute);min-height:22px;margin:0}.msg.err{color:var(--red)}.msg.ok{color:var(--cyan)}
-.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.stat{border:1px solid var(--line);border-radius:10px;padding:16px}
-.stat .k{font-size:12px;color:var(--dim);margin:0}.stat .v{font-family:"JetBrains Mono";font-size:22px;margin:6px 0 0;color:var(--cyan)}
-.stat .v.neg{color:var(--red)}.stat .s{font-size:12px;color:var(--dim);margin:2px 0 0}
-.empty{border:1px dashed var(--line2);border-radius:10px;padding:26px;text-align:center;color:var(--mute)}
-.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin-top:16px;max-height:460px}
-table{border-collapse:collapse;width:100%;font-size:14px}
-th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #141B29;white-space:nowrap}
-th{position:sticky;top:0;background:#0C1220;color:var(--dim);font-weight:500;font-size:12px}
-td.num{text-align:right;font-family:"JetBrains Mono"}
-.pos{color:var(--cyan)}.neg{color:var(--red)}
-.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line2);color:var(--mute)}
-.tag.pick{border-color:var(--cyan);color:var(--cyan)}
-.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:20px}
-.rules div{border-top:2px solid var(--cyan);padding-top:18px}.rules div:nth-child(n+3){border-color:var(--violet)}
-.rules h3{font-size:18px;font-family:Inter}.rules p{color:var(--mute);margin:6px 0 0}
-details{border-bottom:1px solid #1A2233;padding:4px 0}
-summary{cursor:pointer;list-style:none;display:flex;gap:16px;align-items:baseline;padding:14px 0;font-size:17px;font-weight:500}
-summary::-webkit-details-marker{display:none}
-summary .mono{color:var(--cyan);font-size:14px}
-details[open] summary{color:var(--cyan)}
-details div{color:var(--mute);padding:0 0 18px 38px;max-width:820px}
-details ul{margin:8px 0 0;padding-left:18px}
-footer{margin-top:96px;padding:36px 0 56px;border-top:1px solid #1A2233;font-size:13px;color:var(--dim)}
+:root{--ind:#1D0E59;--ink:#12073B;--mar:#FFC22E;--sin:#CF231B;--pea:#07747A;--lil:#E9E1FF;--bg:#1D0E59;--panel:#2A1878;--line:#4A36A6;--line2:#6A56C8;--text:#fff;--mute:#DDD3FF;--dim:#BDB0F2;--cyan:#FFC22E;--red:#FF9C8F}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:70px}
+body{margin:0;background:var(--ind);color:var(--text);font-family:Mukta,system-ui,sans-serif;font-size:18px;line-height:1.55;overflow-x:clip}
+a{color:inherit}h1,h2,h3{margin:0;font-weight:400;font-family:"Rozha One",Georgia,serif;line-height:1.02;text-wrap:balance}
+p{margin:0}img{max-width:100%;height:auto;display:block}
+nav{position:sticky;top:0;z-index:20;background:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:20px;padding:10px clamp(16px,4vw,56px)}
+.brand{font-family:"Rozha One",serif;font-size:26px;color:var(--mar);text-decoration:none}
+.links{display:flex;gap:28px;font-size:17px}.links a{text-decoration:none}.links a:hover{color:var(--mar)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:54px;padding:4px 30px;border-radius:6px;border:0;background:var(--mar);color:var(--ink);font:700 19px Mukta,sans-serif;text-decoration:none;cursor:pointer;text-align:center}
+.btn:hover{background:#FFD36B}.btn.small{min-height:44px;padding:2px 18px;font-size:17px}.btn.ghost{background:transparent;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
+.btn:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.panel{position:relative;background:var(--c);color:var(--t)}
+.panel::after,.strip::after,.hero::after{content:"";position:absolute;left:0;right:0;top:100%;height:24px;z-index:3;background:radial-gradient(circle at 24px 0,var(--c) 23px,transparent 24px) 0 0/48px 24px repeat-x;margin-top:-1px;pointer-events:none}
+.in{max-width:1320px;margin:0 auto;min-height:min(100svh,900px);padding:96px clamp(20px,5vw,72px) 72px;display:grid;grid-template-columns:1.05fr 1fr;gap:clamp(24px,5vw,80px);align-items:center}
+.flip .art{order:2}.art{display:flex;justify-content:center}.art img{max-height:min(74svh,680px);width:auto;object-fit:contain}
+.say{display:flex;flex-direction:column;gap:24px;align-items:flex-start}.say h2,.wide h2{font-size:clamp(46px,6.6vw,96px)}.say p{font-size:clamp(20px,1.7vw,24px);max-width:30em}
+.i{--c:var(--ind);--t:#fff}.m{--c:var(--mar);--t:var(--ink)}.s{--c:var(--sin);--t:#fff}.p{--c:var(--pea);--t:#fff}.l{--c:var(--lil);--t:var(--ink)}
+.m .btn:not(.ghost){background:var(--ink);color:var(--mar)}
+.hero{--c:var(--ind);position:relative;background:var(--ind);min-height:calc(min(100svh,940px) - 66px);display:flex;flex-direction:column;justify-content:space-between;padding:36px clamp(16px,4vw,56px) 60px;overflow-x:clip;overflow-y:visible}
+.hero h1{position:relative;z-index:2;font-size:17.2vw;line-height:.86;color:var(--mar);letter-spacing:-.02em;white-space:nowrap}
+.hero .arrow{position:absolute;right:clamp(0px,4vw,70px);top:25%;height:74%;width:auto;max-width:none;animation:hover 7s ease-in-out infinite}
+@keyframes hover{50%{transform:translate(10px,-14px)}}
+.hero .deva{font-family:"Rozha One",serif;font-size:clamp(30px,4.4vw,64px);color:var(--dim)}
+.hero .low{position:relative;z-index:2;display:flex;flex-direction:column;gap:22px;max-width:min(500px,44vw);align-items:flex-start}
+.hero .low b{font:400 clamp(34px,4vw,58px)/1.04 "Rozha One",serif}.hero .low p{font-size:21px;max-width:26em}.row{display:flex;flex-wrap:wrap;gap:14px}
+.strip{position:relative;background:var(--c);padding:44px 0 26px;overflow-x:clip;overflow-y:visible}
+.strip>div{display:flex;width:max-content;animation:run 60s linear infinite}.strip img{height:150px;width:auto;max-width:none;margin-right:76px}
+@keyframes run{to{transform:translateX(-50%)}}
+.quad{display:grid;grid-template-columns:1fr 1fr}.quad .panel{min-height:min(66svh,560px);padding:64px clamp(20px,4vw,56px) 40px;display:flex;flex-direction:column;justify-content:space-between;gap:20px}
+.quad .panel::after{display:none}.quad h3{font-size:clamp(34px,4.6vw,68px);max-width:7.5em}.quad img{height:clamp(150px,24vw,300px);width:auto;align-self:flex-end}
+.wide{max-width:1320px;margin:0 auto;padding:110px clamp(20px,5vw,72px) 96px}.wide h2{max-width:11em;margin-bottom:48px}
+.tele{width:min(400px,86vw);border-radius:38px;background:var(--ink);padding:14px;box-shadow:0 0 0 3px #E0982B,0 40px 70px #0b032e99;transform:rotate(-4deg)}
+.tele>div{border-radius:26px;background:#2A1878;padding:16px;display:flex;flex-direction:column;gap:12px}.tele .top{display:flex;align-items:center;gap:12px;font-weight:700;line-height:1.2}.tele .top img{width:42px;height:42px;object-fit:contain;background:var(--mar);border-radius:50%;padding:7px}.tele small{display:block;font-weight:400;color:var(--dim);font-size:15px}.tele .card1{border-radius:14px;width:100%}.tele p{font-size:16px;color:var(--mute)}
+.fly{position:relative}.fly .pl{position:absolute;width:46%;right:-20%;top:-9%}
+.time{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,1fr);border-top:6px solid var(--mar)}
+.time li{position:relative;padding:44px 22px 0 0}.time li::before{content:"";position:absolute;top:-17px;left:0;width:28px;height:28px;border-radius:50%;background:var(--mar);box-shadow:0 0 0 6px var(--ind)}.time li.next::before{background:var(--ind);box-shadow:inset 0 0 0 5px var(--mar),0 0 0 6px var(--ind)}
+.time b{display:block;font:400 clamp(36px,3.6vw,54px)/1 "Rozha One",serif;color:var(--mar);margin-bottom:12px}.time img{height:120px;width:auto;margin-bottom:22px}
+.get{display:grid;grid-template-columns:1fr 1fr;gap:clamp(24px,5vw,72px)}.get h3{font-size:36px;margin-bottom:14px}.get ul{list-style:none;margin:0;padding:0;font-size:21px}.get li{padding:14px 0;border-top:2px solid #ffffff55}
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:28px}.steps li{display:flex;flex-direction:column;gap:10px}.steps img{height:clamp(170px,19vw,260px);width:auto;max-width:100%;object-fit:contain;align-self:flex-start}.steps b{font:400 34px/1.05 "Rozha One",serif}
+.box{background:var(--panel);color:#fff;border-radius:10px;padding:clamp(20px,3vw,40px)}
+.box>*+*{margin-top:16px}#buyBox{background:var(--ink);width:100%}#buyBox p{font-size:18px}#buyBox .price{font:400 clamp(84px,9vw,132px)/.9 "Rozha One",serif;color:var(--mar)}#buyBox .known{border-top:2px solid var(--line);padding-top:18px;font-size:17px;color:var(--mute)}
+form.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}label{display:flex;flex-direction:column;gap:6px;font-size:16px;color:var(--mute)}
+input{font:inherit;width:100%;min-height:50px;padding:8px 14px;border-radius:6px;border:2px solid var(--line2);background:var(--ink);color:#fff;color-scheme:dark}
+.msg{font-size:17px}.msg:empty{display:none}.msg.err{color:var(--red)}.msg.ok{color:var(--mar)}
+.money{display:grid;grid-template-columns:repeat(4,1fr);gap:20px}.stat{border-top:4px solid var(--mar);padding-top:12px}.stat .k,.stat .s{font-size:16px;color:var(--dim)}.stat .v{font:400 36px/1.15 "Rozha One",serif;color:#fff}.stat .v.neg{color:var(--red)}
+.ctrl{display:flex;flex-wrap:wrap;gap:16px}.ctrl label{flex:1 1 200px}
+.empty{display:flex;align-items:center;gap:28px;font:400 clamp(28px,3.4vw,46px)/1.1 "Rozha One",serif}.empty::before{content:"";flex:none;width:clamp(110px,14vw,190px);aspect-ratio:1;background:url(https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/capsule.webp) center/contain no-repeat}
+.tablebox{overflow:auto;max-height:460px}table{border-collapse:collapse;width:100%;font-size:17px}th,td{padding:11px 12px 11px 0;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--dim);font-weight:400}td.num{font-weight:700}.pos{color:var(--mar)}.neg{color:var(--red)}
+.proofbtn{background:none;border:0;padding:0;font:inherit;color:var(--mar);text-decoration:underline;cursor:pointer}summary{cursor:pointer;padding:12px 0}
+dialog{max-width:560px;width:calc(100% - 32px);border:0;border-radius:10px;background:var(--panel);color:#fff;padding:28px}dialog::backdrop{background:#0b032ecc}dialog h3{font-size:30px}
+.chk{display:flex;gap:14px;margin:16px 0}.chk .i{flex:none;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;background:var(--mar);color:var(--ink)}.chk.bad .i{background:var(--red)}.chk p{color:var(--mute);font-size:17px}.chk b{display:block}
+.codes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}.codes small{display:block;color:var(--dim);font-size:15px}.codes code{font-size:16px;color:var(--mar)}
+.quotes{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:40px}.quotes blockquote{margin:0;font:400 32px/1.2 "Rozha One",serif}.quotes footer{font:400 18px Mukta,sans-serif;margin-top:16px;padding:0;background:none;color:inherit}
+.mem{display:grid;grid-template-columns:200px minmax(0,1fr);gap:32px}.mods{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}.mods button{width:100%;min-height:48px;text-align:left;padding:8px 16px;border:0;border-radius:6px;background:#fff;color:var(--ink);font:700 18px Mukta,sans-serif;cursor:pointer}.mods button[aria-current="true"]{background:var(--ink);color:var(--mar)}
+.reader{background:#fff;color:var(--ink);border-radius:10px;padding:clamp(20px,4vw,52px);overflow-x:auto}.reader h1{font-size:44px;margin-bottom:18px}.reader h2{font-size:30px!important;margin:34px 0 10px!important}.reader p,.reader li{max-width:42em}.reader p+p{margin-top:12px}.reader th{color:#4a3d86}.reader td,.reader th{white-space:normal;border-color:#cfc4f5}
+.qr{background:#fff;border-radius:8px;padding:10px;width:200px;height:200px;display:flex;align-items:center;justify-content:center}.qr svg{width:180px;height:180px}
+body>footer{position:relative;background:var(--ink);padding:44px clamp(20px,5vw,72px) 56px;color:var(--mute);font-size:16px}body>footer p{max-width:60em}
 .hidden{display:none!important}
-@media (max-width:640px){.links{display:none}form.fields{grid-template-columns:1fr}.stats{grid-template-columns:1fr}details div{padding-left:0}}
-@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
-html{scroll-behavior:smooth}
-.mods{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-.mods button{width:100%;text-align:left;display:flex;gap:14px;align-items:flex-start;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;cursor:pointer;min-height:44px}
-.mods button[aria-current="true"]{border-color:var(--cyan)}
-.mods .t{font-weight:600}.mods .b{display:block;font-size:13px;color:var(--dim);margin-top:2px}
-.mods .lock{margin-left:auto;color:var(--dim);font-size:12px;white-space:nowrap}
-.reader{color:#D5DBE7}.reader h1{font-size:28px;margin:0 0 14px}.reader h2{font-size:20px;margin:28px 0 8px;color:var(--cyan)}
-.reader p,.reader li{color:#C9D1DF}.reader table{margin:12px 0;font-size:14px}.reader td,.reader th{white-space:normal;border-bottom:1px solid var(--line)}
-.reader em{color:var(--dim)}.reader strong{color:var(--text)}
-.qr{background:#fff;border-radius:10px;padding:10px;width:200px;height:200px;display:flex;align-items:center;justify-content:center}
-.qr svg{width:180px;height:180px}
-.money{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.money .stat .v{font-size:24px}
-.ctrl{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
-.ctrl label{flex:1 1 140px}
-.seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
-.seg button{min-height:44px;padding:0 14px;border:0;background:transparent;color:var(--mute);font:inherit;cursor:pointer}
-.seg button[aria-pressed="true"]{background:var(--cyan);color:var(--bg);font-weight:600}
-dialog{max-width:560px;width:calc(100% - 32px);border:1px solid var(--line2);border-radius:16px;background:var(--panel);color:var(--text);padding:28px}
-dialog::backdrop{background:rgba(0,0,0,.7)}
-.chk{display:flex;gap:12px;align-items:flex-start;margin:14px 0}.chk .i{flex:none;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;background:#0F2A27;color:var(--cyan)}
-.chk.bad .i{background:#2A1111;color:var(--red)}.chk p{margin:0;color:var(--mute)}.chk b{color:var(--text);display:block}
-.codes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 0}.codes div{border:1px solid var(--line);border-radius:8px;padding:10px}
-.codes small{display:block;color:var(--dim);font-size:12px}.codes code{font-family:"JetBrains Mono";font-size:15px;color:var(--cyan);letter-spacing:.06em}
-.proofbtn{background:none;border:0;padding:0;font:inherit;cursor:pointer;color:var(--cyan);font-family:"JetBrains Mono";text-decoration:underline}
-.redact{list-style:none;margin:22px 0 0;padding:0;display:flex;flex-direction:column;gap:14px}
-.redact li{display:flex;align-items:center;gap:14px}.redact .mono{color:var(--cyan);font-size:13px}
-.redact i{display:block;height:16px;border-radius:4px;background:linear-gradient(90deg,#1B2640,#2B3A5E,#1B2640)}
-.price{font-family:"Space Grotesk";font-weight:700;font-size:52px;line-height:1;margin:18px 0 0!important;color:var(--text)!important}
-.known{border-top:1px solid var(--line);margin-top:22px!important;padding-top:18px;font-size:14px}
-.ring{transform-origin:200px 200px;animation:turn 90s linear infinite}.ring.b{animation-duration:60s;animation-direction:reverse}
-@keyframes turn{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.ring{animation:none}}
+@media(max-width:820px){.links{display:none}.in{grid-template-columns:1fr;min-height:0;padding-top:76px;gap:36px}.flip .art{order:0}.art img{max-height:none;width:min(82vw,440px)}.say h2,.wide h2{font-size:clamp(46px,13.4vw,72px)}
+.hero{min-height:calc(100svh - 66px)}.hero h1{font-size:16.8vw}.hero .low{max-width:none}.hero .arrow{height:auto;width:86vw;right:-4vw;top:11%}.hero .low b{font-size:42px}.hero .low p{font-size:19px;background:var(--ind)}
+.quad .panel{min-height:0;padding:40px 16px 20px}.quad h3{font-size:32px}.quad img{height:120px}
+.time{grid-template-columns:1fr;border-top:0;border-left:6px solid var(--mar);margin-left:10px}.time li{padding:0 0 52px 36px}.time li::before{top:4px;left:-17px}
+.steps{grid-template-columns:1fr 1fr;gap:40px 18px}.steps b{font-size:29px}.get,.mem{grid-template-columns:1fr}.money{grid-template-columns:1fr 1fr}.strip img{height:104px;margin-right:48px}.fly .pl{right:-9%}form.fields{grid-template-columns:1fr}.mods{flex-direction:row;overflow-x:auto}.mods button{width:auto;white-space:nowrap}}
+@media(prefers-reduced-motion:reduce){.hero .arrow,.strip>div{animation:none}html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
-<div class="wrap">
-
-<nav>
-<a class="brand" href="#top" aria-label="Bramashtra home">
-<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#5EEAD4" stroke-width="1.5"/><circle cx="16" cy="16" r="7" fill="none" stroke="#A78BFA" stroke-width="1.5"/><path d="M16 2V30M2 16H30" stroke="#5EEAD4" opacity=".5"/></svg>
-BRAMASHTRA</a>
-<div class="links"><a href="#inside">The method</a><a href="#record">The record</a><a href="#proof">The seal</a><a href="#unlock">Unlock</a></div>
-<a class="btn small" href="#unlock" id="navSign">Get the method</a>
-</nav>
-
-<header class="hero" id="top">
-<div style="flex:1 1 520px;min-width:0">
-<p class="eyebrow" style="color:var(--cyan)">THE BRAMASHTRA METHOD</p>
-<h1>One method.<br>Behind the seal.</h1>
-<p class="lead">The market blinks for a few seconds. Almost nobody notices. Bramashtra was built for that moment, and nothing else. What it looks for is not on this page. It opens only for members.</p>
-<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:36px">
-<a class="btn" href="#unlock">Unlock the method</a>
-<a class="btn ghost" href="#record">See the sealed record</a>
-</div>
-<p style="margin:16px 0 0;font-size:13px;color:var(--dim)">NSE stock options · One payment · No subscription</p>
-</div>
-<div style="flex:1 1 360px;min-width:0;display:flex;justify-content:center">
-<svg viewBox="0 0 400 400" style="width:100%;max-width:400px" role="img" aria-label="A sealed vault with a keyhole at its centre">
-<circle cx="200" cy="200" r="184" fill="none" stroke="#1F2A40" stroke-width="2"/>
-<circle class="ring" cx="200" cy="200" r="164" fill="none" stroke="#5EEAD4" stroke-width="10" stroke-dasharray="3 14.17" opacity=".55"/>
-<circle class="ring b" cx="200" cy="200" r="132" fill="none" stroke="#A78BFA" stroke-width="3" stroke-dasharray="120 18" opacity=".8"/>
-<circle cx="200" cy="200" r="100" fill="#0A0F1A" stroke="#5EEAD4" stroke-width="2"/>
-<circle cx="200" cy="200" r="84" fill="none" stroke="#1F2A40"/>
-<circle cx="200" cy="184" r="20" fill="#5EEAD4"/><path d="M191 196L182 244H218L209 196Z" fill="#5EEAD4"/>
-</svg>
-</div>
-</header>
-
-<section id="inside">
-<p class="eyebrow">THE METHOD</p>
-<h2>The details stay inside</h2>
-<div class="cols">
-<div class="card">
-<h3 style="font-size:22px">What we show here</h3>
-<ul class="redact" aria-label="The contents are hidden until you unlock the method">
-<li><span class="mono">01</span><i style="width:72%"></i></li><li><span class="mono">02</span><i style="width:54%"></i></li>
-<li><span class="mono">03</span><i style="width:81%"></i></li><li><span class="mono">04</span><i style="width:63%"></i></li>
-<li><span class="mono">05</span><i style="width:47%"></i></li><li><span class="mono">06</span><i style="width:76%"></i></li>
-<li><span class="mono">07</span><i style="width:58%"></i></li>
-</ul>
-</div>
-<div class="card">
-<h3 style="font-size:22px">What members open</h3>
-<p>The complete method in seven written parts, from the first idea to the last rule.</p>
-<p>When to act. When to leave it alone. When to get out. How much to risk.</p>
-<p>Read it on your phone, at your own pace. Every future update is included.</p>
-<a class="btn" style="margin-top:24px" href="#unlock">Unlock all seven parts</a>
-</div>
-</div>
+<nav><a class="brand" href="#top">Bramashtra</a><div class="links"><a href="#inside">Inside</a><a href="#proof">The seal</a><a href="#history">History</a><a href="#record">Record</a></div><a class="btn small" href="#unlock" id="navSign">Get the method</a></nav>
+<header class="hero" id="top"><div><h1>Bramashtra</h1><p class="deva" lang="hi">ब्रह्मास्त्र</p></div><img class="arrow" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/arrow.webp" width="973" height="1100" alt="A brass arrow flying through three rings">
+<div class="low"><b>One method. Behind the seal.</b><p>For NSE stock options. What it looks for is not on this page. It opens only for members.</p><div class="row"><a class="btn" href="#unlock">Unlock for ₹689</a><a class="btn ghost" href="#inside">Look inside</a></div></div></header>
+<section class="panel m">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/bars.webp" width="1100" height="863" alt="A city of violet price blocks with one brass block rising above the rest" loading="lazy"></div><div class="say"><h2>The market blinks. Almost nobody notices.</h2><p>For a few seconds, one price stands apart from all the others. Then it is gone. Bramashtra was built for that moment, and nothing else.</p></div></div>
 </section>
-
-<section id="proof">
-<p class="eyebrow">THE SEAL</p>
-<h2>Locked before anyone knows the ending</h2>
-<div class="grid3">
-<div class="card"><h3 style="font-size:22px">Sealed at once</h3><p>When a signal appears, its capsule goes to our <a id="chanLink" target="_blank" rel="noopener">Telegram channel</a> with Telegram's own time on it. The result isn't known yet.</p></div>
-<div class="card"><h3 style="font-size:22px">Chained together</h3><p>Every capsule is locked to the one before it. Remove or change one, and every capsule after it stops matching.</p></div>
-<div class="card"><h3 style="font-size:22px">Opened after 30 days</h3><p>Wins and losses, all of them. Your own phone checks each trade against its seal.</p></div>
-</div>
+<section class="panel s flip">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/bell.webp" width="692" height="1100" alt="A brass temple bell" loading="lazy"></div><div class="say"><h2>Awake from the opening bell</h2><p>9:15 in the morning to 3:15 in the afternoon, every market day. The scanner watches NSE stock options so nobody has to stare at a screen.</p></div></div>
 </section>
-
-<section id="record">
-<p class="eyebrow">THE RECORD</p>
-<h2>Every capsule, opened</h2>
-<div class="card" id="result" style="display:flex;flex-direction:column;gap:16px">
+<section class="panel p">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/vault.webp" width="1020" height="1100" alt="A round brass and indigo vault door" loading="lazy"></div><div class="say"><h2>You won’t find the method here</h2><p>No names. No hints. No screenshots of the rules. The method stays behind this door until you unlock it.</p></div></div>
+</section>
+<div class="strip i" aria-hidden="true"><div><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/capsule.webp" width="786" height="1073" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/bell.webp" width="692" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/coin.webp" width="1100" height="1084" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/chain.webp" width="1100" height="1097" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/vault.webp" width="1020" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/hourglass.webp" width="796" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/key.webp" width="838" height="977" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/books.webp" width="890" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/shield.webp" width="859" height="1076" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/plane.webp" width="1013" height="727" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/capsule.webp" width="786" height="1073" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/bell.webp" width="692" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/coin.webp" width="1100" height="1084" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/chain.webp" width="1100" height="1097" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/vault.webp" width="1020" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/hourglass.webp" width="796" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/key.webp" width="838" height="977" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/books.webp" width="890" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/shield.webp" width="859" height="1076" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/plane.webp" width="1013" height="727" alt="" loading="lazy"></div></div>
+<section class="panel l flip" id="inside">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/books.webp" width="890" height="1100" alt="Seven books strapped and locked together" loading="lazy"></div><div class="say"><h2>Seven parts. One complete method.</h2><p>From the first idea to the last rule, in plain words. Locked for visitors, open for members, with every future update included.</p><a class="btn" href="#unlock">Unlock all seven parts</a></div></div>
+</section>
+<section class="quad" aria-label="What the method answers"><div class="panel i"><h3>When to act</h3><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/bell.webp" width="692" height="1100" alt="" loading="lazy"></div><div class="panel m"><h3>When to leave it alone</h3><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/shield.webp" width="859" height="1076" alt="" loading="lazy"></div><div class="panel s"><h3>When to get out</h3><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/key.webp" width="838" height="977" alt="" loading="lazy"></div><div class="panel p"><h3>How much to risk</h3><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/coin.webp" width="1100" height="1084" alt="" loading="lazy"></div></section>
+<section class="panel m">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/phone.webp" width="577" height="1100" alt="A phone showing a locked lesson" loading="lazy"></div><div class="say"><h2>Read it on your phone, at your own pace</h2><p>No classes to attend. Sign in through Telegram and your seven parts are waiting.</p></div></div>
+</section>
+<section class="panel i flip" id="proof"><div class="in"><div class="art"><div class="fly"><div class="tele"><div><div class="top"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/arrow.webp" width="973" height="1100" alt="" loading="lazy"><span>Bramashtra seals<small>Public Telegram channel</small></span></div><img class="card1" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/card1.webp" width="720" height="720" alt="Sealed capsule number 1, 28 December 2026, opens on 27 January 2027" loading="lazy"><p>Capsule 1, sealed on 28 December. Nobody can see what is inside until it opens.</p></div></div><img class="pl" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/plane.webp" width="1013" height="727" alt="" loading="lazy"></div></div>
+<div class="say"><h2>Every signal lands on Telegram, sealed</h2><p>The moment a signal appears, its capsule is posted to our public channel with Telegram’s own time on it.</p><a class="btn" id="chanLink" target="_blank" rel="noopener">Open the Telegram channel</a></div></div></section>
+<section class="panel l">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/capsule.webp" width="786" height="1073" alt="A red and indigo capsule with a brass lock" loading="lazy"></div><div class="say"><h2>Locked before anyone knows the ending</h2><p>When a capsule is sealed, the trade is still running. The result does not exist yet.</p></div></div>
+</section>
+<section class="panel s flip">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/chain.webp" width="1100" height="1097" alt="A heavy chain of brass, red and teal links" loading="lazy"></div><div class="say"><h2>One link can’t be swapped</h2><p>Every capsule is locked to the one before it. Change or remove one, and every capsule after it stops matching.</p></div></div>
+</section>
+<section class="panel p">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/hourglass.webp" width="796" height="1100" alt="A brass hourglass" loading="lazy"></div><div class="say"><h2>Thirty days later, it opens</h2><p>By then the trade is long finished. Your own phone checks it against the seal from that day.</p></div></div>
+</section>
+<section class="panel m flip">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/opened.webp" width="1100" height="1009" alt="Two opened capsules, one holding a green gem and one a red gem" loading="lazy"></div><div class="say"><h2>Wins open. Losses open too.</h2><p>Both kinds go on the record, with the entry, the exit and the result.</p><a class="btn" href="#record">See the record</a></div></div>
+</section>
+<section class="panel i" id="history"><div class="wide"><h2>The story so far, and what opens next</h2><ol class="time"><li><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/bell.webp" width="692" height="1100" alt="" loading="lazy"><b>14 Dec 2026</b><strong>Recording begins</strong><p>The first version starts keeping a record.</p></li><li><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/capsule.webp" width="786" height="1073" alt="" loading="lazy"><b>28 Dec 2026</b><strong>First capsule sealed</strong><p>16 seals reach Telegram on the first day.</p></li><li><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/shield.webp" width="859" height="1076" alt="" loading="lazy"><b>29 Dec 2026</b><strong>Rules tightened</strong><p>The current version of the method goes live.</p></li><li class=next><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/hourglass.webp" width="796" height="1100" alt="" loading="lazy"><b>13 Jan 2027</b><strong>Early trades open</strong><p>Trades from the first version become public.</p></li><li class=next><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/opened.webp" width="1100" height="1009" alt="" loading="lazy"><b>27 Jan 2027</b><strong>Capsule 1 opens</strong><p>The first sealed results are revealed.</p></li></ol></div></section>
+<section class="panel p" id="record"><div class="wide"><h2>Every capsule, opened</h2><div class="box" id="result">
 <p class="msg" id="proofLine" style="margin:0"></p>
 <div class="hidden" id="moneyBox" style="display:flex;flex-direction:column;gap:14px">
 <div class="ctrl">
@@ -211,20 +157,16 @@ BRAMASHTRA</a>
 <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Recorded by an older version, before today's rules and before sealing began. Not part of the numbers above.</p>
 <div class="tablebox" style="margin:0 0 16px"><table><thead><tr><th>Date</th><th>Option</th><th>Result %</th></tr></thead><tbody id="tbodyOld"></tbody></table></div>
 </details>
-</div>
-</section>
-
-<section id="unlock">
-<p class="eyebrow">UNLOCK</p>
-<h2>One payment. The whole method.</h2>
-<div class="cols">
-<div class="card" id="buyBox">
-<h3 style="font-size:22px">The Bramashtra Method</h3>
+</div></div></section>
+<section class="panel l hidden" id="reviews"><div class="wide"><h2>What members say</h2><div class="quotes" id="quotes"></div></div></section>
+<section class="panel s"><div class="wide"><h2>Know exactly what you are buying</h2><div class="get"><div><h3>You get</h3><ul><li>The complete method in seven written parts</li><li>Entry, exit and risk rules</li><li>How to run it yourself, step by step</li><li>Every future update</li></ul></div><div><h3>You don’t get</h3><ul><li>Daily trade calls</li><li>Someone trading for you</li><li>A promise of profit</li><li>A monthly bill</li></ul></div></div></div></section>
+<section class="panel m"><div class="wide"><h2>Four steps to open it</h2><ol class="steps"><li><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/phone.webp" width="577" height="1100" alt="" loading="lazy"><b>1. Verify your mobile</b><p>Two taps in Telegram.</p></li><li><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/coin.webp" width="1100" height="1084" alt="" loading="lazy"><b>2. Pay ₹689 by UPI</b><p>Scan the code with any UPI app.</p></li><li><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/plane.webp" width="1013" height="727" alt="" loading="lazy"><b>3. Send the screenshot</b><p>Add your UTR number with it.</p></li><li><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/key.webp" width="838" height="977" alt="" loading="lazy"><b>4. Open the method</b><p>You get a Telegram message when it unlocks.</p></li></ol></div></section>
+<section class="panel p flip" id="unlock"><div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/coin.webp" width="1100" height="1084" alt="Brass rupee coins" loading="lazy"></div><div class="say"><h2>One payment. The whole method.</h2><div class="box" id="buyBox">
 <p class="price" id="price">₹689</p>
 <p id="buyLead">All seven parts, with every future update. No subscription.</p>
 <div id="signin" style="margin-top:22px">
 <button class="btn" id="tgBtn" type="button">Verify mobile and continue</button>
-<p style="font-size:14px">Telegram opens and asks for your mobile number. Then come back here to pay by UPI.</p>
+<p style="margin-top:12px">Telegram opens and asks for your mobile number. Then come back here to pay by UPI.</p>
 <a class="hidden" id="tgLink" target="_blank" rel="noopener">Open Telegram again</a>
 <p class="msg" id="signMsg" role="status" style="margin-top:10px"></p>
 </div>
@@ -232,19 +174,12 @@ BRAMASHTRA</a>
 <p class="msg" id="buyMsg" role="status" style="margin-top:12px"></p>
 <p class="hidden" id="account" style="font-size:13px">Signed in as <span class="mono" id="who"></span> · <a href="#" id="signOut">Sign out</a></p>
 <p class="known" id="known"><b style="color:var(--text)">Before you pay.</b> The current version is new and its record is still short. An earlier version lost about 3% a trade in its first two weeks, and the rules have been tightened since. You get the method to use yourself, not daily trade calls. Trades can lose money.</p>
-</div>
-</div>
+</div></div></div></section>
+<section class="panel l hidden" id="members"><div class="wide"><h2>The method is open</h2><div class="mem"><ul class="mods" id="modList"></ul><div class="reader" id="reader"></div></div></div></section>
+<section class="panel s">
+<div class="in"><div class="art"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/key.webp" width="838" height="977" alt="An ornate brass key" loading="lazy"></div><div class="say"><h2>The key is one step away</h2><p>Seven parts. One payment. No subscription.</p><a class="btn" href="#unlock">Unlock for ₹689</a></div></div>
 </section>
-
-<section class="hidden" id="members">
-<p class="eyebrow">MEMBERS</p>
-<h2>The method is open</h2>
-<div class="cols">
-<div style="flex:1 1 220px;max-width:320px"><ul class="mods" id="modList"></ul></div>
-<div class="card reader" id="reader" style="flex:3 1 460px"></div>
-</div>
-</section>
-
+<div class="strip i" aria-hidden="true"><div><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/capsule.webp" width="786" height="1073" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/bell.webp" width="692" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/coin.webp" width="1100" height="1084" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/chain.webp" width="1100" height="1097" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/vault.webp" width="1020" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/hourglass.webp" width="796" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/key.webp" width="838" height="977" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/books.webp" width="890" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/shield.webp" width="859" height="1076" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/plane.webp" width="1013" height="727" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/capsule.webp" width="786" height="1073" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/bell.webp" width="692" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/coin.webp" width="1100" height="1084" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/chain.webp" width="1100" height="1097" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/vault.webp" width="1020" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/hourglass.webp" width="796" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/key.webp" width="838" height="977" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/books.webp" width="890" height="1100" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/shield.webp" width="859" height="1076" alt="" loading="lazy"><img class="" src="https://cdn.jsdelivr.net/gh/toymoney/Bramashtra@cf636d93c8fe936c2f3e5ebd22a90cfaa80df140/docs/img/plane.webp" width="1013" height="727" alt="" loading="lazy"></div></div>
 <dialog id="proofDlg" aria-labelledby="pdTitle">
 <h3 id="pdTitle" style="font-size:22px">Proof for this trade</h3>
 <p id="pdSub" class="mono" style="color:var(--dim);margin:6px 0 0;font-size:13px"></p>
@@ -255,10 +190,8 @@ BRAMASHTRA</a>
 </dialog>
 
 <footer id="note">
-<p class="brand" style="font-size:14px;margin:0 0 10px">BRAMASHTRA</p>
-<p style="margin:0;max-width:900px">Educational material. Bramashtra is not registered with SEBI as an investment adviser or research analyst and does not give buy, sell or hold recommendations. Options trading carries a high risk of loss.</p>
+<p>Educational material. Bramashtra is not registered with SEBI as an investment adviser or research analyst and does not give buy, sell or hold recommendations. Options trading carries a high risk of loss.</p>
 </footer>
-</div>
 
 <script>
 (function () {
@@ -405,10 +338,10 @@ BRAMASHTRA</a>
     svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("width", "100%"); svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", "Running total after each trade, ending at " + rs(run));
     var z = document.createElementNS(ns, "line"); z.setAttribute("x1", pad); z.setAttribute("x2", W - pad); z.setAttribute("y1", Y(0)); z.setAttribute("y2", Y(0));
-    z.setAttribute("stroke", "#2A3550"); z.setAttribute("stroke-dasharray", "4 4"); svg.appendChild(z);
+    z.setAttribute("stroke", "#6A56C8"); z.setAttribute("stroke-dasharray", "4 4"); svg.appendChild(z);
     var pl = document.createElementNS(ns, "polyline");
     pl.setAttribute("points", pts.map(function (v, i) { return X(i).toFixed(1) + "," + Y(v).toFixed(1); }).join(" "));
-    pl.setAttribute("fill", "none"); pl.setAttribute("stroke", run >= 0 ? "#5EEAD4" : "#F87171"); pl.setAttribute("stroke-width", "2.5"); svg.appendChild(pl);
+    pl.setAttribute("fill", "none"); pl.setAttribute("stroke", run >= 0 ? "#FFC22E" : "#FF9C8F"); pl.setAttribute("stroke-width", "2.5"); svg.appendChild(pl);
     var cap = document.createElement("p"); cap.style.cssText = "margin:6px 0 0;font-size:12px;color:var(--dim)";
     cap.textContent = "Running total after each trade (dashed line = Rs 0). Now: " + rs(run) + ".";
     c.style.color = ""; c.appendChild(svg); c.appendChild(cap);
@@ -574,6 +507,9 @@ BRAMASHTRA</a>
       };
     }).catch(function () { body.appendChild(el("p", null, "Couldn't load payment details. Please refresh.")); });
   }
+  (C.REVIEWS || []).forEach(function (r) {
+    var q = el("blockquote", null, r.text); q.appendChild(el("footer", null, r.name)); $("quotes").appendChild(q); $("reviews").classList.remove("hidden");
+  });
   loadCourse(); showRecord();
 
   if (token) api("/me").then(function (r) { if (r.ok) signedIn(r.user); else { token = null; store.del("bz_token"); } }).catch(function () {});
