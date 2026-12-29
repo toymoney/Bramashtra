@@ -34,9 +34,9 @@ def _base(title_color):
     cx, cy = W // 2, 330
     for r, col in ((230, LINE), (180, title_color), (120, VIOLET)):
         d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=col, width=3)
-    for k in range(12):                                     # zodiac spokes
-        a = k * math.pi / 6
-        d.line((cx + 120 * math.cos(a), cy + 120 * math.sin(a), cx + 230 * math.cos(a), cy + 230 * math.sin(a)), fill=LINE, width=2)
+    for k in range(72):                                     # vault dial
+        a = k * math.pi / 36
+        d.line((cx + 205 * math.cos(a), cy + 205 * math.sin(a), cx + 222 * math.cos(a), cy + 222 * math.sin(a)), fill=LINE, width=4)
     return im, d, cx, cy
 
 
@@ -92,7 +92,7 @@ def opened_card(seq, label, sealed_at, entry, exit_px, pnl, reason, site=""):
     _center(d, 650, label, _font(60, bold=True), TEXT)
     _center(d, 735, f"Sealed {sealed_at}", _font(30), MUTE)
     _center(d, 790, f"Entry Rs {entry:.2f}  →  Exit Rs {exit_px:.2f}", _font(36), TEXT)
-    _center(d, 850, f"{'+' if win else ''}{pnl:.2f}%  ·  {reason}", _font(46, bold=True), col)
+    _center(d, 850, f"{'+' if win else ''}{pnl:.2f}%  ·  {'Profit' if win else 'Loss'}", _font(46, bold=True), col)
     if site:
         _center(d, 990, f"Check it yourself at {site}", _font(26), MUTE)
     return _png(im)

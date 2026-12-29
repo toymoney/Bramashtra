@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bramashtra · The market blinks. Your stars choose.</title>
-<meta name="description" content="For a few seconds a day, some option prices slip out of line. Bramashtra catches those moments, seals them, and shows which ones your own birth chart would have chosen.">
+<title>Bramashtra · One method. Behind the seal.</title>
+<meta name="description" content="The Bramashtra Method for NSE stock options. One method, one payment, for members only.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>
@@ -19,7 +19,6 @@ window.BZ = {
   SEAL_CHANNEL: ""                                           // filled from /config
 };
 </script>
-<script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
 <script src="replay.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
@@ -107,6 +106,14 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 .codes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 0}.codes div{border:1px solid var(--line);border-radius:8px;padding:10px}
 .codes small{display:block;color:var(--dim);font-size:12px}.codes code{font-family:"JetBrains Mono";font-size:15px;color:var(--cyan);letter-spacing:.06em}
 .proofbtn{background:none;border:0;padding:0;font:inherit;cursor:pointer;color:var(--cyan);font-family:"JetBrains Mono";text-decoration:underline}
+.redact{list-style:none;margin:22px 0 0;padding:0;display:flex;flex-direction:column;gap:14px}
+.redact li{display:flex;align-items:center;gap:14px}.redact .mono{color:var(--cyan);font-size:13px}
+.redact i{display:block;height:16px;border-radius:4px;background:linear-gradient(90deg,#1B2640,#2B3A5E,#1B2640)}
+.price{font-family:"Space Grotesk";font-weight:700;font-size:52px;line-height:1;margin:18px 0 0!important;color:var(--text)!important}
+.known{border-top:1px solid var(--line);margin-top:22px!important;padding-top:18px;font-size:14px}
+.ring{transform-origin:200px 200px;animation:turn 90s linear infinite}.ring.b{animation-duration:60s;animation-direction:reverse}
+@keyframes turn{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.ring{animation:none}}
 </style>
 </head>
 <body>
@@ -116,173 +123,125 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 <a class="brand" href="#top" aria-label="Bramashtra home">
 <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#5EEAD4" stroke-width="1.5"/><circle cx="16" cy="16" r="7" fill="none" stroke="#A78BFA" stroke-width="1.5"/><path d="M16 2V30M2 16H30" stroke="#5EEAD4" opacity=".5"/></svg>
 BRAMASHTRA</a>
-<div class="links"><a href="#proof">Proof</a><a href="#how">How it works</a><a href="#replay">Chart replay</a><a href="#course">Course</a><a href="#rules">Risk rules</a></div>
-<a class="btn small" href="#replay" id="navSign">Sign in</a>
+<div class="links"><a href="#inside">The method</a><a href="#record">The record</a><a href="#proof">The seal</a><a href="#unlock">Unlock</a></div>
+<a class="btn small" href="#unlock" id="navSign">Get the method</a>
 </nav>
 
 <header class="hero" id="top">
 <div style="flex:1 1 520px;min-width:0">
-<p class="eyebrow" style="color:var(--cyan)">WHERE OPTION PRICES MEET THE STARS</p>
-<h1>The market blinks.<br>Bramashtra sees it.</h1>
-<p class="lead">For a few seconds at a time, some option prices slip out of line with the rest of the market. Bramashtra watches every NSE stock with options for those moments, seals each one before anyone knows how it ends, and shows you which of them <b style="color:var(--text)">your own birth chart</b> would have chosen.</p>
+<p class="eyebrow" style="color:var(--cyan)">THE BRAMASHTRA METHOD</p>
+<h1>One method.<br>Behind the seal.</h1>
+<p class="lead">The market blinks for a few seconds. Almost nobody notices. Bramashtra was built for that moment, and nothing else. What it looks for is not on this page. It opens only for members.</p>
 <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:36px">
-<a class="btn" href="#replay">Reveal my chart's trades</a>
-<a class="btn ghost" href="#course">Start the course free</a>
+<a class="btn" href="#unlock">Unlock the method</a>
+<a class="btn ghost" href="#record">See the sealed record</a>
 </div>
-<p style="margin:16px 0 0;font-size:13px;color:var(--dim)">Free to explore · Takes 2 minutes · <a href="#note" style="color:var(--dim);text-decoration:underline">How we keep it honest</a></p>
+<p style="margin:16px 0 0;font-size:13px;color:var(--dim)">NSE stock options · One payment · No subscription</p>
 </div>
 <div style="flex:1 1 360px;min-width:0;display:flex;justify-content:center">
-<svg viewBox="0 0 400 400" style="width:100%;max-width:400px" role="img" aria-label="A zodiac wheel with an option fair-value curve and a lower ask curve">
-<circle cx="200" cy="200" r="180" fill="none" stroke="#1F2A40"/><circle cx="200" cy="200" r="140" fill="none" stroke="#5EEAD4" opacity=".6"/><circle cx="200" cy="200" r="96" fill="none" stroke="#A78BFA" opacity=".7"/>
-<g stroke="#1F2A40"><path d="M200 20V380M20 200H380M73 73L327 327M327 73L73 327M110 44L290 356M290 44L110 356M44 110L356 290M356 110L44 290"/></g>
-<path d="M60 300C130 290 170 120 200 110C230 120 270 290 340 300" fill="none" stroke="#5EEAD4" stroke-width="2.5"/>
-<path d="M60 312C130 302 170 150 200 142C230 150 270 302 340 312" fill="none" stroke="#A78BFA" stroke-width="1.5" stroke-dasharray="5 5"/>
-<circle cx="236" cy="178" r="6" fill="#05070D" stroke="#FBBF24" stroke-width="2"/><path d="M236 178V150" stroke="#FBBF24" stroke-width="1.5"/>
-<text x="244" y="150" fill="#FBBF24" font-family="JetBrains Mono,monospace" font-size="12">gap ≥ 7%</text>
-<text x="268" y="246" fill="#5EEAD4" font-family="JetBrains Mono,monospace" font-size="11">fair value</text>
-<text x="300" y="336" fill="#A78BFA" font-family="JetBrains Mono,monospace" font-size="11">ask</text>
+<svg viewBox="0 0 400 400" style="width:100%;max-width:400px" role="img" aria-label="A sealed vault with a keyhole at its centre">
+<circle cx="200" cy="200" r="184" fill="none" stroke="#1F2A40" stroke-width="2"/>
+<circle class="ring" cx="200" cy="200" r="164" fill="none" stroke="#5EEAD4" stroke-width="10" stroke-dasharray="3 14.17" opacity=".55"/>
+<circle class="ring b" cx="200" cy="200" r="132" fill="none" stroke="#A78BFA" stroke-width="3" stroke-dasharray="120 18" opacity=".8"/>
+<circle cx="200" cy="200" r="100" fill="#0A0F1A" stroke="#5EEAD4" stroke-width="2"/>
+<circle cx="200" cy="200" r="84" fill="none" stroke="#1F2A40"/>
+<circle cx="200" cy="184" r="20" fill="#5EEAD4"/><path d="M191 196L182 244H218L209 196Z" fill="#5EEAD4"/>
 </svg>
 </div>
 </header>
 
+<section id="inside">
+<p class="eyebrow">THE METHOD</p>
+<h2>The details stay inside</h2>
+<div class="cols">
+<div class="card">
+<h3 style="font-size:22px">What we show here</h3>
+<ul class="redact" aria-label="The contents are hidden until you unlock the method">
+<li><span class="mono">01</span><i style="width:72%"></i></li><li><span class="mono">02</span><i style="width:54%"></i></li>
+<li><span class="mono">03</span><i style="width:81%"></i></li><li><span class="mono">04</span><i style="width:63%"></i></li>
+<li><span class="mono">05</span><i style="width:47%"></i></li><li><span class="mono">06</span><i style="width:76%"></i></li>
+<li><span class="mono">07</span><i style="width:58%"></i></li>
+</ul>
+</div>
+<div class="card">
+<h3 style="font-size:22px">What members open</h3>
+<p>The complete method in seven written parts, from the first idea to the last rule.</p>
+<p>When to act. When to leave it alone. When to get out. How much to risk.</p>
+<p>Read it on your phone, at your own pace. Every future update is included.</p>
+<a class="btn" style="margin-top:24px" href="#unlock">Unlock all seven parts</a>
+</div>
+</div>
+</section>
 
 <section id="proof">
-<p class="eyebrow">SEALED LIKE A TIME CAPSULE</p>
-<h2>Every signal is locked away the moment it appears</h2>
+<p class="eyebrow">THE SEAL</p>
+<h2>Locked before anyone knows the ending</h2>
 <div class="grid3">
-<div class="card"><p class="mono" style="color:var(--cyan);margin:0">SEAL</p><h3 style="margin-top:14px;font-size:22px">Sealed in public</h3><p>The instant a signal appears, its sealed capsule is posted to our <a id="chanLink" target="_blank" rel="noopener">Telegram channel</a>, stamped with Telegram's own time. Join and watch them arrive live.</p></div>
-<div class="card"><p class="mono" style="color:var(--cyan);margin:0">CHAIN</p><h3 style="margin-top:14px;font-size:22px">Chained together</h3><p>Every capsule is locked to the one before it. Not a single trade can be added, hidden or changed later without breaking the chain for everyone to see.</p></div>
-<div class="card"><p class="mono" style="color:var(--cyan);margin:0">CHECK</p><h3 style="margin-top:14px;font-size:22px">Opened after 30 days</h3><p>Then the capsule opens and the trade is revealed. Your own phone checks it against the original seal in a second. No other signal site lets you do that.</p></div>
+<div class="card"><h3 style="font-size:22px">Sealed at once</h3><p>When a signal appears, its capsule goes to our <a id="chanLink" target="_blank" rel="noopener">Telegram channel</a> with Telegram's own time on it. The result isn't known yet.</p></div>
+<div class="card"><h3 style="font-size:22px">Chained together</h3><p>Every capsule is locked to the one before it. Remove or change one, and every capsule after it stops matching.</p></div>
+<div class="card"><h3 style="font-size:22px">Opened after 30 days</h3><p>Wins and losses, all of them. Your own phone checks each trade against its seal.</p></div>
 </div>
 </section>
 
-<section id="how">
-<p class="eyebrow">HOW IT WORKS</p>
-<h2>Three steps. Two minutes.</h2>
-<div class="grid3">
-<div class="card"><p class="mono" style="color:var(--cyan);margin:0">01</p><h3 style="margin-top:14px;font-size:22px">Verify your mobile</h3><p>Two taps in Telegram. No email, no password, no spam.</p></div>
-<div class="card"><p class="mono" style="color:var(--cyan);margin:0">02</p><h3 style="margin-top:14px;font-size:22px">Share your birth moment</h3><p>Date, time and place of birth. They never leave your phone.</p></div>
-<div class="card"><p class="mono" style="color:var(--cyan);margin:0">03</p><h3 style="margin-top:14px;font-size:22px">See what your stars chose</h3><p>Your birth Moon picks from every sealed signal. Watch how each one really ended, in rupees.</p></div>
-</div>
-</section>
-
-<section id="replay">
-<p class="eyebrow">FREE · YOUR PERSONAL CHART</p>
-<h2>What would your stars have picked?</h2>
-<div class="cols">
-
-<div class="card" id="signin">
-<h3 style="font-size:22px">Sign in</h3>
-<p>Tap below. Telegram opens and asks you to share your mobile number. Then come back to this page; it continues by itself.</p>
-<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:20px">
-<button class="btn" id="tgBtn" type="button">Verify with Telegram</button>
-<a class="hidden" id="tgLink" target="_blank" rel="noopener">Open Telegram again</a>
-</div>
-<p class="msg" id="signMsg" role="status" style="margin-top:14px"></p>
-</div>
-
-<div class="card hidden" id="profile">
-<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:18px">
-<h3 style="font-size:22px">Your details</h3>
-<span class="mono" style="font-size:13px;color:var(--dim)" id="who"></span>
-</div>
-<form class="fields" id="pform">
-<label>Name<input name="name" required autocomplete="given-name"></label>
-<label>Full name<input name="fullName" autocomplete="name"></label>
-<label>Date of birth<input name="dob" type="date" required></label>
-<label>Time of birth<input name="tob" type="time" required></label>
-<label>Place of birth<input name="pob" required placeholder="e.g. Pune"></label>
-<label>City you trade from<input name="city" placeholder="e.g. Mumbai"></label>
-<label class="full">Broker<select name="broker"><option>Upstox</option><option>Zerodha</option><option>Angel One</option><option>Groww</option><option>Dhan</option><option>ICICI Direct</option><option>Other</option></select></label>
-<button class="btn full" style="grid-column:1/-1" type="submit" id="saveBtn">Save and run my replay</button>
-</form>
-<p class="msg" id="pMsg" role="status" style="margin-top:12px"></p>
-<p style="font-size:12px;color:var(--dim);margin:8px 0 0">Your name, city and broker are saved with your account. Date, time and place of birth stay only in this browser. <a href="#" id="signOut">Sign out</a></p>
-</div>
-
+<section id="record">
+<p class="eyebrow">THE RECORD</p>
+<h2>Every capsule, opened</h2>
 <div class="card" id="result" style="display:flex;flex-direction:column;gap:16px">
-<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
-<h3 style="font-size:22px">Your replay</h3>
-<span class="mono" style="font-size:12px;color:var(--dim)">signals 30+ days old · P/L at bid, before charges</span>
-</div>
-<p class="msg" id="natalLine" style="margin:0"></p>
 <p class="msg" id="proofLine" style="margin:0"></p>
-<div class="stats">
-<div class="stat"><p class="k">Picked by your chart</p><p class="v" id="sPick">—</p><p class="s" id="sPick2"></p></div>
-<div class="stat"><p class="k">Not picked</p><p class="v" id="sSkip">—</p><p class="s" id="sSkip2"></p></div>
-<div class="stat"><p class="k">All signals</p><p class="v" id="sAll">—</p><p class="s" id="sAll2"></p></div>
-</div>
-<div class="hidden" id="moneyBox" style="display:flex;flex-direction:column;gap:14px;border-top:1px solid var(--line);padding-top:18px">
-<h3 style="font-size:20px">In rupees</h3>
+<div class="hidden" id="moneyBox" style="display:flex;flex-direction:column;gap:14px">
 <div class="ctrl">
 <label>Money put into each trade (Rs)<input id="mAmt" type="number" min="1000" step="1000" value="10000" inputmode="numeric"></label>
 <label>Charges per trade, buy + sell (Rs)<input id="mChg" type="number" min="0" step="10" value="60" inputmode="numeric"></label>
-<div class="seg" role="group" aria-label="Which trades"><button type="button" id="mPicked" aria-pressed="true">Picked by my chart</button><button type="button" id="mAllBtn" aria-pressed="false">All signals</button></div>
 </div>
 <div class="money">
 <div class="stat"><p class="k">Total after charges</p><p class="v" id="mTotal">—</p><p class="s" id="mTotal2"></p></div>
 <div class="stat"><p class="k">Trades won / lost</p><p class="v" id="mWL">—</p><p class="s" id="mWL2"></p></div>
 <div class="stat"><p class="k">Best trade</p><p class="v" id="mBest">—</p><p class="s">after charges</p></div>
 <div class="stat"><p class="k">Worst trade</p><p class="v" id="mWorst">—</p><p class="s">after charges</p></div>
-<div class="stat"><p class="k">Money needed</p><p class="v" id="mNeed">—</p><p class="s">one trade at a time</p></div>
 </div>
 <div id="mCurve" style="border:1px solid var(--line);border-radius:10px;padding:12px"></div>
-<p style="font-size:12px;color:var(--dim);margin:0">A record of what the software did, not a promise. Worked out as if the amount above went into each sealed trade, entering at the ask and exiting at the bid, minus the charges above. Real option trades buy whole lots, so real amounts differ. Past results do not predict future results.</p>
-<div class="card" style="padding:18px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between">
-<p style="margin:0;color:var(--text)">Want to know exactly how these signals are found and filtered? Module 1 of the course is free.</p>
-<a class="btn" href="#course">See the course</a>
+<p style="font-size:12px;color:var(--dim);margin:0">Worked out as if the amount above went into each sealed trade. Real option trades buy whole lots, so real amounts differ. Past results do not predict future results.</p>
 </div>
-</div>
-<div class="card hidden" id="lossBox" style="border-color:#3B2F12;background:#0F0C05;padding:20px">
-<h3 style="font-size:18px;font-family:Inter">More than 40% of your picked trades lost money</h3>
-<ul style="margin:10px 0 0;padding-left:18px;color:#E5D3A8">
-<li>Don't use these signals with real money yet. Keep watching the record for a few more weeks.</li>
-<li>Compare "Picked by your chart" with "All signals". If picking doesn't beat all signals, the chart filter adds nothing for you.</li>
-<li>Keep position size small, and never raise it to recover a loss.</li>
-<li>Changing your broker, city, mobile number or name won't change this result: none of them enter the calculation. Only the signals and your birth Moon do.</li>
-</ul>
-</div>
-<div class="empty" id="emptyBox">Sign in and add your birth details to run your replay.</div>
+<div class="empty" id="emptyBox">Loading the record…</div>
 <div class="tablebox hidden" id="tableBox">
-<table><thead><tr><th>Date</th><th>Option</th><th>Signal</th><th>Your chart</th><th>Tara</th><th>Result %</th><th>Exit</th><th>Proof (tap)</th></tr></thead><tbody id="tbody"></tbody></table>
+<table><thead><tr><th>Date</th><th>Option</th><th>Result %</th><th>Proof (tap)</th></tr></thead><tbody id="tbody"></tbody></table>
 </div>
 <details class="hidden" id="legacyBox" style="border:1px solid var(--line);border-radius:10px;padding:0 16px">
 <summary id="legacySum" style="font-size:15px"></summary>
-<p style="color:var(--mute);margin:0 0 12px;font-size:14px">These trades were recorded by an older version of the scanner: before the quality filters were switched on, with only part of each day saved, and before sealing began, so they can't be checked against public seals. They are shown for completeness and are not part of the numbers above.</p>
-<div class="tablebox" style="margin:0 0 16px"><table><thead><tr><th>Date</th><th>Option</th><th>Signal</th><th>Your chart</th><th>Tara</th><th>Result %</th><th>Exit</th></tr></thead><tbody id="tbodyOld"></tbody></table></div>
+<p style="color:var(--mute);margin:0 0 12px;font-size:14px">Recorded by an older version, before today's rules and before sealing began. Not part of the numbers above.</p>
+<div class="tablebox" style="margin:0 0 16px"><table><thead><tr><th>Date</th><th>Option</th><th>Result %</th></tr></thead><tbody id="tbodyOld"></tbody></table></div>
 </details>
 </div>
-
-</div>
 </section>
 
-<section id="course">
-<p class="eyebrow">THE COURSE · START FREE</p>
-<h2>Learn the method behind every capsule</h2>
+<section id="unlock">
+<p class="eyebrow">UNLOCK</p>
+<h2>One payment. The whole method.</h2>
 <div class="cols">
-<div style="flex:1 1 320px;max-width:440px">
-<ul class="mods" id="modList"><li class="empty">Loading the course…</li></ul>
-</div>
-<div style="flex:2 1 460px;display:flex;flex-direction:column;gap:20px">
-<div class="card reader" id="reader"><p>Choose a module on the left. Module 1 is free.</p></div>
 <div class="card" id="buyBox">
-<h3 style="font-size:22px">Unlock the full method</h3>
-<p id="buyLead">One payment. Every module, forever, with every future update.</p>
+<h3 style="font-size:22px">The Bramashtra Method</h3>
+<p class="price" id="price">₹689</p>
+<p id="buyLead">All seven parts, with every future update. No subscription.</p>
+<div id="signin" style="margin-top:22px">
+<button class="btn" id="tgBtn" type="button">Verify mobile and continue</button>
+<p style="font-size:14px">Telegram opens and asks for your mobile number. Then come back here to pay by UPI.</p>
+<a class="hidden" id="tgLink" target="_blank" rel="noopener">Open Telegram again</a>
+<p class="msg" id="signMsg" role="status" style="margin-top:10px"></p>
+</div>
 <div id="buyBody"></div>
 <p class="msg" id="buyMsg" role="status" style="margin-top:12px"></p>
-</div>
+<p class="hidden" id="account" style="font-size:13px">Signed in as <span class="mono" id="who"></span> · <a href="#" id="signOut">Sign out</a></p>
+<p class="known" id="known"><b style="color:var(--text)">Before you pay.</b> The current version is new and its record is still short. An earlier version lost about 3% a trade in its first two weeks, and the rules have been tightened since. You get the method to use yourself, not daily trade calls. Trades can lose money.</p>
 </div>
 </div>
 </section>
 
-<section id="rules">
-<p class="eyebrow">DISCIPLINE BUILT IN</p>
-<h2>Rules that protect you from yourself</h2>
-<div class="rules">
-<div><h3>One trade at a time</h3><p>No new signal until the open one closes.</p></div>
-<div><h3>Stop after a target</h3><p>A target hit ends the day.</p></div>
-<div><h3>Pause after two losses</h3><p>Two stop-losses in a day pause it for one or two days, so there is time to think.</p></div>
-<div><h3>Never size up to recover</h3><p>Same position size after a loss, every time.</p></div>
+<section class="hidden" id="members">
+<p class="eyebrow">MEMBERS</p>
+<h2>The method is open</h2>
+<div class="cols">
+<div style="flex:1 1 220px;max-width:320px"><ul class="mods" id="modList"></ul></div>
+<div class="card reader" id="reader" style="flex:3 1 460px"></div>
 </div>
 </section>
 
@@ -297,8 +256,7 @@ BRAMASHTRA</a>
 
 <footer id="note">
 <p class="brand" style="font-size:14px;margin:0 0 10px">BRAMASHTRA</p>
-<p style="margin:0 0 10px;max-width:900px;color:var(--mute)"><b>How we keep it honest.</b> Every signal is sealed when it appears and opened 30 days later, wins and losses alike, so what you see is exactly what happened.</p>
-<p style="margin:0;max-width:900px">Bramashtra is an educational course with a free research record. It does not give buy, sell or hold recommendations and is not registered with SEBI as an investment adviser or research analyst. Signals are shown only after 30 days, as a record of what the software did. Results are at the bid, before brokerage, taxes and slippage. Options trading carries a high risk of loss. Astrology is presented as a belief system with no proven effect on prices.</p>
+<p style="margin:0;max-width:900px">Educational material. Bramashtra is not registered with SEBI as an investment adviser or research analyst and does not give buy, sell or hold recommendations. Options trading carries a high risk of loss.</p>
 </footer>
 </div>
 
@@ -363,42 +321,14 @@ BRAMASHTRA</a>
   };
 
   function signedIn(user) {
-    $("signin").classList.add("hidden"); $("profile").classList.remove("hidden");
-    $("navSign").textContent = "My replay"; $("who").textContent = user.phone;
-    var f = $("pform"), b = store.get("bz_birth") || {};
-    f.name.value = user.name || ""; f.fullName.value = user.fullName || ""; f.city.value = user.city || "";
-    if (user.broker) f.broker.value = user.broker;
-    f.dob.value = b.dob || ""; f.tob.value = b.tob || ""; f.pob.value = b.pob || "";
-    if (b.dob && b.tob && b.tz) run(b);
+    $("signin").classList.add("hidden"); $("account").classList.remove("hidden"); $("who").textContent = user.phone;
     loadCourse();
   }
 
-  $("signOut").onclick = function (e) {
-    e.preventDefault(); token = null; store.del("bz_token"); store.del("bz_birth"); location.reload();
-  };
+  $("signOut").onclick = function (e) { e.preventDefault(); token = null; store.del("bz_token"); location.reload(); };
+  store.del("bz_birth");   // saved by an older version of the site
 
-  /* ---------- profile + replay ---------- */
-  $("pform").onsubmit = function (e) {
-    e.preventDefault();
-    var f = e.target; $("saveBtn").disabled = true; say($("pMsg"), "Finding your place of birth…");
-    var place = f.pob.value.trim();
-    var geo = fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=" + encodeURIComponent(place))
-      .then(function (r) { return r.json(); });
-    var save = api("/profile", { method: "POST", body: JSON.stringify({ name: f.name.value, fullName: f.fullName.value,
-      city: f.city.value, broker: f.broker.value }) });
-    Promise.all([geo, save]).then(function (res) {
-      var g = res[0].results && res[0].results[0];
-      if (!g) throw new Error("place");
-      if (!res[1].ok) throw new Error("save");
-      var b = { dob: f.dob.value, tob: f.tob.value, pob: place, tz: g.timezone, placeName: g.name + (g.admin1 ? ", " + g.admin1 : "") + ", " + g.country };
-      store.set("bz_birth", b);
-      say($("pMsg"), "Saved. Birth place: " + b.placeName + ".", "ok");
-      run(b);
-    }).catch(function (err) {
-      say($("pMsg"), err.message === "place" ? "Couldn't find that place. Try the nearest city name." : "Couldn't save. Please try again.", "err");
-    }).then(function () { $("saveBtn").disabled = false; });
-  };
-
+  /* ---------- the record ---------- */
   function loadRecords() {
     if (records) return Promise.resolve(records);
     var raw = "https://raw.githubusercontent.com/" + C.REPO + "/records/data/";
@@ -411,7 +341,7 @@ BRAMASHTRA</a>
         return Promise.all([
           Promise.all(csvs.map(function (x) { return text(x.download_url); })),
           Promise.all(seals.map(function (x) { return text(x.download_url); })),
-          text(raw + "chain.txt"), text(raw + "rule_seals.txt"), text("replay.js")
+          text(raw + "chain.txt")
         ]);
       })
       .then(function (res) {
@@ -436,44 +366,35 @@ BRAMASHTRA</a>
             }));
           });
         });
-        return Promise.all([Promise.all(checks), sha256(res[4])]).then(function (r2) {
+        return Promise.all(checks).then(function (done) {
           var proof = {};
-          r2[0].forEach(function (c) { proof[c.key] = c; });
-          var rule = null;
-          res[3].split("\n").forEach(function (ln) { var p = ln.trim().split(/\s+/); if (p[1] === r2[1] && !rule) rule = { when: new Date(p[0]), msg: p[2] }; });
+          done.forEach(function (c) { proof[c.key] = c; });
           // a deleted trade leaves a hole: a seal in the public chain with no opened line
-          var seen = r2[0].map(function (c) { return c.seq; }), top = Math.max.apply(null, seen.concat([0]));
+          var seen = done.map(function (c) { return c.seq; }), top = Math.max.apply(null, seen.concat([0]));
           var lo = Math.min.apply(null, seen.concat([top])), missing = 0;
           for (var q = lo; q <= top; q++) if (seen.indexOf(q) < 0 && chain[q]) missing++;
-          records = { rows: rows, proof: proof, rule: rule, missing: missing, chainStart: chainStart };
+          records = { rows: rows, proof: proof, missing: missing, chainStart: chainStart };
           return records;
         });
       });
   }
 
   /* ---------- rupee view ---------- */
-  var moneyRows = [], moneyPicked = true;
+  var moneyRows = [];
   function rs(n) { return (n < 0 ? "−" : n > 0 ? "+" : "") + "Rs " + Math.abs(Math.round(n)).toLocaleString("en-IN"); }
   function renderMoney() {
     var box = $("moneyBox");
     if (!moneyRows.length) { box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
     var amt = Math.max(0, +$("mAmt").value || 0), chg = Math.max(0, +$("mChg").value || 0);
-    var rows = moneyRows.filter(function (x) { return !moneyPicked || x.picked; })
-      .slice().sort(function (a, b) { return a.trade.when - b.trade.when; });
+    var rows = moneyRows.slice().sort(function (a, b) { return a.trade.when - b.trade.when; });
     var res = rows.map(function (x) { return amt * x.trade.pnl / 100 - chg; });
     var tot = res.reduce(function (a, v) { return a + v; }, 0), won = res.filter(function (v) { return v > 0; }).length;
     var set = function (id, text, n) { $(id).textContent = text; $(id).className = "v" + (n < 0 ? " neg" : ""); };
-    if (!rows.length) {
-      ["mTotal", "mWL", "mBest", "mWorst"].forEach(function (id) { set(id, "—", 0); });
-      $("mTotal2").textContent = "your chart picked no sealed trades yet"; $("mWL2").textContent = "";
-    } else {
-      set("mTotal", rs(tot), tot); $("mTotal2").textContent = "over " + rows.length + " trades";
-      set("mWL", won + " / " + (rows.length - won), 0); $("mWL2").textContent = Math.round(100 * won / rows.length) + "% won";
-      set("mBest", rs(Math.max.apply(null, res)), Math.max.apply(null, res));
-      set("mWorst", rs(Math.min.apply(null, res)), Math.min.apply(null, res));
-    }
-    set("mNeed", "Rs " + amt.toLocaleString("en-IN"), 0);
+    set("mTotal", rs(tot), tot); $("mTotal2").textContent = "over " + rows.length + " trades";
+    set("mWL", won + " / " + (rows.length - won), 0); $("mWL2").textContent = Math.round(100 * won / rows.length) + "% won";
+    set("mBest", rs(Math.max.apply(null, res)), Math.max.apply(null, res));
+    set("mWorst", rs(Math.min.apply(null, res)), Math.min.apply(null, res));
     // running total, drawn as a simple line
     var c = $("mCurve"); c.textContent = "";
     if (rows.length < 2) { c.appendChild(document.createTextNode("The running total appears once there are at least 2 trades.")); c.style.color = "var(--dim)"; return; }
@@ -493,9 +414,6 @@ BRAMASHTRA</a>
     c.style.color = ""; c.appendChild(svg); c.appendChild(cap);
   }
   ["mAmt", "mChg"].forEach(function (id) { $(id).addEventListener("input", renderMoney); });
-  $("mPicked").onclick = function () { moneyPicked = true; $("mPicked").setAttribute("aria-pressed", "true"); $("mAllBtn").setAttribute("aria-pressed", "false"); renderMoney(); };
-  $("mAllBtn").onclick = function () { moneyPicked = false; $("mAllBtn").setAttribute("aria-pressed", "true"); $("mPicked").setAttribute("aria-pressed", "false"); renderMoney(); };
-
   /* ---------- proof card, in plain words ---------- */
   function showProof(x, rec) {
     var t = x.trade, pr = x.proof, body = $("pdBody"), links = $("pdLinks");
@@ -538,103 +456,50 @@ BRAMASHTRA</a>
   $("pdClose").onclick = function () { $("proofDlg").close(); };
 
   function fmt(s) { return s.n ? (s.avg >= 0 ? "+" : "") + s.avg.toFixed(2) + "%" : "—"; }
-  function sub(s) { return s.n ? s.n + " trades · " + s.win.toFixed(0) + "% won" : "no trades"; }
 
-  function run(b) {
-    var birthUtc = Replay.zonedToUtc(b.dob, b.tob, b.tz), nat = Replay.natal(birthUtc);
-    say($("natalLine"), "Your birth Moon: " + nat.nakName + " nakshatra, " + nat.rashiName + " rashi.");
-    $("emptyBox").textContent = "Loading the scanner's records…"; $("emptyBox").classList.remove("hidden");
+  function showRecord() {
+    var day = function (d) { return d.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }); };
     loadRecords().then(function (rec) {
-      var rows = rec.rows, now = new Date(), list = Replay.trades(rows, now, C.MIN_AGE_DAYS);
-      if (!list.length) {
-        var first = rows.filter(function (r) { return r.event === "BUY"; }).map(function (r) { return r.ts; }).sort()[0];
-        var opens = first ? new Date(new Date(first).getTime() + C.MIN_AGE_DAYS * 864e5) : null;
-        var d2 = function (d) { return d.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }); };
-        var sealOpens = rec.chainStart ? new Date(rec.chainStart.getTime() + C.MIN_AGE_DAYS * 864e5) : null;
-        $("emptyBox").textContent = opens
-          ? "Your chart is ready. Trades appear here once they are 30 days old, so every result you see is final and can't be edited. " +
-            "The first trades open on " + d2(opens) + (sealOpens ? ", and the first sealed capsules on " + d2(sealOpens) : "") +
-            ". Until then, start Module 1 of the course below, or join our Telegram channel to watch capsules being sealed live."
-          : "The scanner has no recorded signals yet.";
-        $("tableBox").classList.add("hidden");
-        return;
-      }
-      var r = Replay.replay(nat, list);
-      var nOk = 0;
-      r.rows.forEach(function (x) {
+      var list = Replay.trades(rec.rows, new Date(), C.MIN_AGE_DAYS).map(function (t) { return { trade: t }; }), nOk = 0;
+      list.forEach(function (x) {
         var t = x.trade, b = rec.proof[t.buyTs + "|BUY|" + t.label], e = rec.proof[t.exitTs + "|EXIT|" + t.label];
         if (!b && !e) { x.proof = null; return; }
         // both seals must check out AND the numbers shown must be the sealed numbers
-        var same = b && e && +b.row.entry === t.entry && +e.row.pnl_pct === t.pnl && +e.row.exit_px === t.exit
-          && e.row.reason === t.reason;
-        var s0 = b || e;
-        x.proof = { ok: !!(b && e && b.ok && e.ok && same), seq: s0.seq, msg: s0.msg, seal: s0.seal || "", same: !!same,
+        var same = b && e && +b.row.entry === t.entry && +e.row.pnl_pct === t.pnl && +e.row.exit_px === t.exit && e.row.reason === t.reason;
+        x.proof = { ok: !!(b && e && b.ok && e.ok && same), same: !!same,
           parts: [["Entry", b], ["Exit", e]].filter(function (q) { return q[1]; }).map(function (q) { return { kind: q[0], p: q[1] }; }) };
         if (x.proof.ok) nOk++;
       });
-      // the main record = sealed trades only; older unsealed trades are listed apart, clearly labelled
-      var sealed = r.rows.filter(function (x) { return x.proof; }), older = r.rows.filter(function (x) { return !x.proof; });
-      function pick(rows, want) { return Replay.stats(rows.filter(function (x) { return want === null || x.picked === want; }).map(function (x) { return x.trade; })); }
-      var st = { picked: pick(sealed, true), skipped: pick(sealed, false), all: pick(sealed, null) };
+      var sealed = list.filter(function (x) { return x.proof; }), older = list.filter(function (x) { return !x.proof; });
       var opensOn = rec.chainStart ? new Date(rec.chainStart.getTime() + C.MIN_AGE_DAYS * 864e5) : null;
-      var dfmt = function (d) { return d.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }); };
-      if (sealed.length) {
-        say($("proofLine"), nOk + " of " + sealed.length + " trades match their public seal" +
-          (nOk === sealed.length ? " ✓" : " — " + (sealed.length - nOk) + " do not"), nOk < sealed.length ? "err" : "");
-      } else {
-        say($("proofLine"), "No sealed trade is 30 days old yet." + (opensOn ? " The sealed record opens on " + dfmt(opensOn) + "." : ""));
-      }
-      if (rec.missing) {
-        $("proofLine").textContent += " · " + rec.missing + " public seals have no opened trade (records missing)";
-        $("proofLine").className = "msg err";
-      }
-      if (rec.rule) {
-        var sa = Replay.stats(sealed.filter(function (x) { return x.picked && x.trade.when >= rec.rule.when; }).map(function (x) { return x.trade; }));
-        $("proofLine").textContent += " · Chart rule sealed " + rec.rule.when.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
-          + (sa.n ? "; your picks since then: " + fmt(sa) + " over " + sa.n + " trades" : "; no picks since then yet");
-      }
-      var lost = st.picked.n ? 100 - st.picked.win : 0;
-      $("lossBox").classList.toggle("hidden", !(st.picked.n >= 10 && lost > 40));
-      [["sPick", st.picked], ["sSkip", st.skipped], ["sAll", st.all]].forEach(function (p) {
-        $(p[0]).textContent = fmt(p[1]); $(p[0]).className = "v" + (p[1].n && p[1].avg < 0 ? " neg" : "");
-        $(p[0] + "2").textContent = sub(p[1]);
-      });
+      if (sealed.length) say($("proofLine"), nOk + " of " + sealed.length + " trades match their public seal" +
+        (nOk === sealed.length ? " ✓" : ", " + (sealed.length - nOk) + " do not"), nOk < sealed.length ? "err" : "");
+      if (rec.missing) say($("proofLine"), $("proofLine").textContent + " · " + rec.missing + " public seals have no opened trade", "err");
       moneyRows = sealed; renderMoney();
       function fill(tbody, rows, withProof) {
         tbody.textContent = "";
         rows.slice().reverse().forEach(function (x) {
-          var t = x.trade, tr = document.createElement("tr");
-          var cells = [t.when.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }), t.label, t.types,
-            null, x.taraName, null, t.reason];
-          if (withProof) cells.push(null);
-          cells.forEach(function (v, i) {
-            var td = document.createElement("td");
-            if (i === 3) { var sp = document.createElement("span"); sp.className = "tag" + (x.picked ? " pick" : ""); sp.textContent = x.picked ? "Picked" : "Not picked"; td.appendChild(sp); }
-            else if (i === 5) { td.className = "num " + (t.pnl > 0 ? "pos" : "neg"); td.textContent = (t.pnl > 0 ? "+" : "") + t.pnl.toFixed(2); }
-            else if (i === 7) {
-              var pb = document.createElement("button"); pb.type = "button"; pb.className = "proofbtn";
-              pb.textContent = (x.proof.ok ? "✓ Verified" : "✗ Doesn't match");
-              if (!x.proof.ok) pb.style.color = "var(--red)";
-              pb.onclick = function () { showProof(x, rec); };
-              td.appendChild(pb);
-            }
-            else td.textContent = v;
-            tr.appendChild(td);
-          });
+          var t = x.trade, tr = el("tr");
+          tr.appendChild(el("td", null, t.when.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })));
+          tr.appendChild(el("td", null, t.label));
+          tr.appendChild(el("td", "num " + (t.pnl > 0 ? "pos" : "neg"), (t.pnl > 0 ? "+" : "") + t.pnl.toFixed(2)));
+          if (withProof) {
+            var td = el("td"), pb = el("button", "proofbtn", x.proof.ok ? "✓ Verified" : "✗ Doesn't match"); pb.type = "button";
+            if (!x.proof.ok) pb.style.color = "var(--red)";
+            pb.onclick = function () { showProof(x, rec); };
+            td.appendChild(pb); tr.appendChild(td);
+          }
           tbody.appendChild(tr);
         });
       }
-      fill($("tbody"), sealed, true);
-      fill($("tbodyOld"), older, false);
+      fill($("tbody"), sealed, true); fill($("tbodyOld"), older, false);
       var so = Replay.stats(older.map(function (x) { return x.trade; }));
-      $("legacySum").textContent = "Older trades, before sealing began: " + so.n + " trades · " + (so.n ? fmt(so) + " average · " + so.win.toFixed(0) + "% won" : "");
+      $("legacySum").textContent = "Older version: " + so.n + " trades" + (so.n ? " · " + fmt(so) + " average · " + so.win.toFixed(0) + "% won" : "");
       $("legacyBox").classList.toggle("hidden", !older.length);
       $("tableBox").classList.toggle("hidden", !sealed.length);
       $("emptyBox").classList.toggle("hidden", !!sealed.length);
-      if (!sealed.length) $("emptyBox").textContent = opensOn ? "Your sealed replay fills in from " + dfmt(opensOn) + ", and grows every day after." : "The sealed record has not started yet.";
-    }).catch(function () {
-      $("emptyBox").textContent = "Couldn't load the scanner's records right now. Please refresh in a minute.";
-    });
+      if (!sealed.length) $("emptyBox").textContent = opensOn ? "The first sealed capsules open on " + day(opensOn) + "." : "The first capsules are not open yet.";
+    }).catch(function () { $("emptyBox").textContent = "Couldn't load the record right now. Please refresh in a minute."; });
   }
 
   /* ---------- course ---------- */
@@ -642,27 +507,23 @@ BRAMASHTRA</a>
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function loadCourse() {
     return api("/course").then(function (c) {
-      course = c;
-      var ul = $("modList"); ul.textContent = "";
-      (c.modules || []).forEach(function (m) {
-        var li = el("li"), b = el("button"); b.type = "button";
-        b.appendChild(el("span", "mono", String(m.n).padStart(2, "0")));
-        var tx = el("span"); tx.appendChild(el("span", "t", m.title)); tx.appendChild(el("span", "b", m.blurb)); b.appendChild(tx);
-        b.appendChild(el("span", "lock", m.free ? "Free" : (m.open ? "Unlocked" : "Locked")));
-        b.setAttribute("aria-current", m.n === current ? "true" : "false");
-        b.onclick = function () { openModule(m); };
-        li.appendChild(b); ul.appendChild(li);
-      });
-      if (!current && c.modules && c.modules.length) openModule(c.modules[0], true);
+      course = c; $("price").textContent = "₹" + c.price;
+      $("members").classList.toggle("hidden", !c.paid);
+      if (c.paid) {
+        var ul = $("modList"); ul.textContent = "";
+        c.modules.forEach(function (m) {
+          var li = el("li"), b = el("button"); b.type = "button";
+          b.appendChild(el("span", "t", m.title)); b.setAttribute("aria-current", m.n === current ? "true" : "false");
+          b.onclick = function () { openModule(m); };
+          li.appendChild(b); ul.appendChild(li);
+        });
+        $("navSign").textContent = "Open the method"; $("navSign").href = "#members";
+        if (!current && c.modules.length) openModule(c.modules[0], true);
+      }
       renderBuy();
-    }).catch(function () { $("modList").textContent = "Couldn't load the course. Please refresh."; });
+    }).catch(function () { say($("buyMsg"), "Couldn't load the payment details. Please refresh.", "err"); });
   }
   function openModule(m, quiet) {
-    if (!m.open) {
-      say($("buyMsg"), "Module " + m.n + " is part of the full course.", "");
-      if (!quiet) $("buyBox").scrollIntoView({ behavior: "smooth", block: "center" });
-      return;
-    }
     current = m.n;
     Array.prototype.forEach.call($("modList").querySelectorAll("button"), function (b, i) {
       b.setAttribute("aria-current", course.modules[i].n === m.n ? "true" : "false");
@@ -673,23 +534,18 @@ BRAMASHTRA</a>
       $("reader").innerHTML = window.marked ? marked.parse(r.md) : "";
       if (!window.marked) $("reader").textContent = r.md;
       if (!quiet) $("reader").scrollIntoView({ behavior: "smooth", block: "start" });
-    }).catch(function () { $("reader").textContent = "Couldn't open this module. Please refresh."; });
+    }).catch(function () { $("reader").textContent = "Couldn't open this part. Please refresh."; });
   }
   function renderBuy() {
     var body = $("buyBody"); body.textContent = "";
     if (!course) return;
-    $("buyLead").textContent = "One payment of Rs " + course.price + ". Every module, forever, with every future update.";
-    if (course.paid) { $("buyBox").querySelector("h3").textContent = "Your course is unlocked"; $("buyLead").textContent = "Every module is open. Thank you."; return; }
-    if (!course.payments) { body.appendChild(el("p", null, "Course payments open soon.")); return; }
-    if (!course.signedIn) {
-      var a = el("a", "btn", "Sign in to buy"); a.href = "#replay"; body.appendChild(a);
-      body.appendChild(el("p", null, "Your purchase is linked to your verified mobile number."));
-      return;
-    }
+    if (course.paid) { $("price").classList.add("hidden"); $("known").classList.add("hidden"); $("buyLead").textContent = "Your method is unlocked. All seven parts are below."; return; }
+    if (!course.signedIn) return;
+    if (!course.payments) { body.appendChild(el("p", null, "Payments open soon.")); return; }
     api("/pay").then(function (p) {
       body.textContent = "";
       if (p.status === "pending") {
-        body.appendChild(el("p", null, "Thanks! Your payment is waiting for confirmation. You'll get a Telegram message when the course unlocks."));
+        body.appendChild(el("p", null, "Thanks! Your payment is waiting for confirmation. You'll get a Telegram message when the method unlocks."));
         return;
       }
       if (p.status === "rejected") say($("buyMsg"), "The last payment couldn't be confirmed. Please check the UTR and screenshot and send them again.", "err");
@@ -718,7 +574,7 @@ BRAMASHTRA</a>
       };
     }).catch(function () { body.appendChild(el("p", null, "Couldn't load payment details. Please refresh.")); });
   }
-  loadCourse();
+  loadCourse(); showRecord();
 
   if (token) api("/me").then(function (r) { if (r.ok) signedIn(r.user); else { token = null; store.del("bz_token"); } }).catch(function () {});
 })();

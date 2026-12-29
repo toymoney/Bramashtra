@@ -68,7 +68,7 @@ def main(argv):
                                  float(e.get("exit_px") or 0), pnl, e.get("reason", ""), site)
         caption = (f"Capsule #{buy['seq']} opened: {b.get('label', '')}\n"
                    f"Entry Rs {float(b.get('entry') or 0):.2f} → exit Rs {float(e.get('exit_px') or 0):.2f} · "
-                   f"{'+' if pnl > 0 else ''}{pnl:.2f}% · {e.get('reason', '')}\n"
+                   f"{'+' if pnl > 0 else ''}{pnl:.2f}%\n"
                    f"Sealed {nice(b.get('ts', ''))}, exit sealed as #{ex['seq']}")
         data = {"chat_id": chat, "caption": caption}
         reply_to = chain.get(buy["seq"], {}).get("msg", "-")

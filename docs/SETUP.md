@@ -20,7 +20,7 @@ Everything runs on free plans:
 
 | Part | Free service | What it does |
 | --- | --- | --- |
-| Website (`docs/`) | GitHub Pages | The site and the personal chart replay (runs in the visitor's browser) |
+| Website (`docs/`) | GitHub Pages | The site and the sealed record (checked in the visitor's browser) |
 | Sign-up server (`worker/worker.js`) | Cloudflare Workers + KV | Mobile verification through Telegram, one account per number, your daily report |
 | Records | This repo's `records` branch | Past signals: encrypted for 30 days, then published with their seals |
 
@@ -78,21 +78,17 @@ The website lives in this repository's `docs/` folder.
 ## Step 4 — Test it
 
 1. Open the site on your phone → **Verify with Telegram** → tap **Share my mobile number** in the bot → go back to the site.
-2. Fill in your details → **Save and run my replay**.
+2. The payment step appears under **Unlock**.
 3. You get a "New sign-up" message on Telegram. The daily report arrives at 4 PM.
 
 ---
 
 ## What happens when
 
-* **Replay:** it shows only signals at least 30 days old. Your first records are from 14 Dec 2026, so replays fill in from
+* **Record:** it shows only signals at least 30 days old. Your first records are from 14 Dec 2026, so the record fills in from
   **13 Jan 2027** and grow every day. Until then the site says the date by itself.
 * **One account per number:** a number that already has an account can sign in again only from the same Telegram account.
-* **Privacy:** name, full name, city and broker are stored in Cloudflare with the verified number. Date, time and place of
-  birth never leave the visitor's browser; only the place name is looked up on Open-Meteo's free geocoding service to find
-  its time zone.
-* **The personal rule:** a past signal is "picked" when Tara Bala and Chandra Bala from the visitor's birth Moon are both
-  favourable at that moment. Moon positions match the Swiss Ephemeris (Lahiri) to within 0.01°.
+* **Privacy:** only the Telegram name and verified number are stored in Cloudflare.
 
 ## Free plan limits (far above what you'll need at first)
 
@@ -108,8 +104,6 @@ publishes them, and the website recomputes every seal in the visitor's browser:
 
 * ✓ with a link to the Telegram post from that day when the trade matches its seals;
 * ✗ when anything was edited; a red note when a sealed trade is missing.
-
-The website's chart rule (`docs/replay.js`) is sealed too, by the `seal-rule` workflow, each time it changes.
 
 ## Keep it legal
 
