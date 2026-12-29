@@ -901,6 +901,19 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     return {"name": name, "ukey": ukey, "best": best, "S": S, "F": F, "T": T, "r": r,
             "expiry": expiry, "ratio": ratio, "meta": meta}
 
+def note_drop(why):
+    """Count signals dropped by the live re-check. The log is public, so it never names the option."""
+    drops = alert_state.setdefault("drops", {})
+    drops[why] = drops.get(why, 0) + 1
+    log.warning("live re-check dropped a signal: %s", why)
+
+def drops_line():
+    d = alert_state.get("drops") if alert_state.get("date") == now_ist().date().isoformat() else None
+    if not d:
+        return ""
+    return (f"\nDropped by the last-second price check: {sum(d.values())} ("
+            + ", ".join(f"{k} {v}" for k, v in sorted(d.items(), key=lambda x: -x[1])) + ")")
+
 def emit_signal(ctx):
     """Caps -> live confirmation -> open the trade -> record -> Telegram BUY alert."""
     best, name, S, F, T, r = ctx["best"], ctx["name"], ctx["S"], ctx["F"], ctx["T"], ctx["r"]
@@ -918,7 +931,7 @@ def emit_signal(ctx):
         pending.pop(q["key"], None)
     today = now_ist().date().isoformat()
     if alert_state["date"] != today:
-        alert_state.update(date=today, n=0, last=0.0, names=[], wanted_names=[])
+        alert_state.update(date=today, n=0, last=0.0, names=[], wanted_names=[], drops={})
     if MAX_ALERTS_PER_DAY and alert_state["n"] >= MAX_ALERTS_PER_DAY:
         log.info("skip %s %s: daily alert cap reached", name, K)
         return False
@@ -952,10 +965,12 @@ def emit_signal(ctx):
             spot_age = age_s((uq or {}).get("timestamp"))
         except Exception as e:
             log.info("skip %s %s %s: not confirmed (%s)", name, K, cp, e)
+            note_drop(str(e) if type(e) is ValueError else type(e).__name__)
             cooldown_until[q["key"]] = time.time() + 60
             return False
         if gap < THRESHOLD * 0.85:
             log.info("skip %s %s %s: gap vanished on re-quote (%.1f%%)", name, K, cp, gap * 100)
+            note_drop("gap closed")
             cooldown_until[q["key"]] = time.time() + 60
             return False
 
@@ -1266,7 +1281,7 @@ def run_session():
         carry = by_runtime and not session_over()
         if session_over():
             still = ", ".join(s["label"] for s in open_signals.values())
-            ops(daily_summary() + (f"\nStill open at close: {still}" if still else ""))
+            ops(daily_summary() + drops_line() + (f"\nStill open at close: {still}" if still else ""))
         elif not carry:
             ops("Scanner stopped unexpectedly.")
         gh_out = os.environ.get("GITHUB_OUTPUT")

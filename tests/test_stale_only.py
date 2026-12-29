@@ -98,3 +98,4 @@ def test_live_recheck_drops_wide_thin_or_gone(h, monkeypatch, tmp_path, bid, ask
     monkeypatch.setattr(g, "find_signal", spy)
     _live(monkeypatch, lambda: seen["q"]["ask"] * bid, lambda: seen["q"]["ask"] * ask, qty)
     assert _entry(h, tmp_path) == [] and seen
+    assert sum(g.alert_state["drops"].values()) >= 1 and "Dropped by the last-second price check" in g.drops_line()
