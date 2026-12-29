@@ -134,6 +134,9 @@ OPS_MESSAGES = os.environ.get("OPS_MESSAGES", "1") == "1"   # start / day-summar
 # --- fewer, better alerts ---
 MIN_PREMIUM = float(os.environ.get("MIN_PREMIUM", "0"))              # skip options priced below this (Rs); 0 = OFF
 ONE_PER_STOCK_DAY = os.environ.get("ONE_PER_STOCK_DAY", "0") == "1"  # at most one signal per underlying per day
+# Send alerts only for these signal types, e.g. "STALE" (empty = all). Other signals are still recorded as
+# silent paper trades, and never use up the stock's daily slot for a wanted signal.
+ALERT_TYPES = {t.strip().upper() for t in os.environ.get("ALERT_TYPES", "").split(",") if t.strip()}
 # --- personal birth chart (BIRTH_DATE / BIRTH_TIME / BIRTH_TZ secrets) ---
 ASTRO_PERSONAL = os.environ.get("ASTRO_PERSONAL", "off")             # off | tag (line in alert) | select (send only picked)
 # --- risk rules on SENT alerts (silent paper trades are still recorded) ---
@@ -548,10 +551,17 @@ pending = {}                                           # option key -> gap seen 
 alert_state = {"date": "", "n": 0, "last": 0.0, "plan": "", "names": []}   # daily alert cap + spacing
 risk = {"date": "", "targets": 0, "sls": 0, "pause_until": ""}     # risk rules on sent alerts
 
-def stock_done(name):
-    """ONE_PER_STOCK_DAY: this underlying already produced a signal today."""
+def wanted(types):
+    """Is this signal ('SMILE+STALE' or a set of types) one that ALERT_TYPES lets through?"""
+    types = types.split("+") if isinstance(types, str) else types
+    return not ALERT_TYPES or bool(ALERT_TYPES & set(types))
+
+def stock_done(name, is_wanted=False):
+    """ONE_PER_STOCK_DAY: this underlying already produced a signal today. With ALERT_TYPES, a wanted signal
+    is held back only by an earlier wanted signal."""
+    names = "wanted_names" if (ALERT_TYPES and is_wanted) else "names"
     return ONE_PER_STOCK_DAY and alert_state.get("date") == now_ist().date().isoformat() \
-        and name in alert_state.get("names", [])
+        and name in alert_state.get(names, [])
 
 def load_risk():
     try:
@@ -766,7 +776,7 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
             if (not q or q["key"] in open_signals or cooldown_until.get(q["key"], 0) > time.time()
                     or q["oi"] < MIN_OI or (MAX_SPREAD_PCT and (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT)
                     or not size_ok(name, q) or not ltp_ok(q) or not fresh_ok(q)
-                    or (MIN_PREMIUM and q["ask"] < MIN_PREMIUM) or stock_done(name)):
+                    or (MIN_PREMIUM and q["ask"] < MIN_PREMIUM)):
                 continue
             ask = q["ask"]
             hits = {}   # type -> (gap, fair)
@@ -796,15 +806,24 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
 
             if not ({"SMILE", "STALE"} & set(hits)):
                 continue
+            want = wanted(hits)
+            chosen = bool(ALERT_TYPES) and want
+            if stock_done(name, want):
+                continue
+            # one open trade per underlying; an unwanted silent paper trade does not hold back a wanted signal
+            if any(x["name"] == name and not (chosen and not wanted(x.get("types", ""))) for x in open_signals.values()):
+                continue
             fair = min(v[1] for v in hits.values())            # conservative target
             gap = (fair - ask) / ask
             spread = (q["ask"] - q["bid"]) / q["mid"]
             agree = len(hits) >= 2
             # "few but best": two independent signal types agree, or one type with a big gap;
             # and the gap must clearly beat the cost of crossing the spread
-            if not (agree or gap >= STRONG_GAP) or gap < MIN_GAP_SPREAD_MULT * spread:
+            if not (agree or chosen or gap >= STRONG_GAP) or gap < MIN_GAP_SPREAD_MULT * spread:
                 continue
             score = gap / max(spread, 0.005) * (1.5 if agree else 1.0)
+            if chosen:
+                score += 1e6                                      # a wanted signal always beats an unwanted one
             if gap >= THRESHOLD and (best is None or score > best["score"]):
                 types = "+".join(sorted(hits))
                 opp = opposite_leg(rows, i, cp, K, F, T, r, sigB, sigN, F_spot, prev, types)
@@ -861,7 +880,8 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     best = None
     sa = meta.get("spot_age", "")
     spot_fresh = MAX_QUOTE_AGE_SEC <= 0 or sa == "" or sa <= MAX_QUOTE_AGE_SEC
-    if market_live() and spot_fresh and (not MAX_OPEN or sum(1 for x in open_signals.values() if not x.get("silent")) < MAX_OPEN) and not any(s["name"] == name for s in open_signals.values()):
+    if market_live() and spot_fresh and (not MAX_OPEN or sum(1 for x in open_signals.values() if not x.get("silent")) < MAX_OPEN) \
+            and (ALERT_TYPES or not any(s["name"] == name for s in open_signals.values())):
         best = find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes)
 
     iv_now, vol_now = {}, {}
@@ -880,6 +900,17 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     return {"name": name, "ukey": ukey, "best": best, "S": S, "F": F, "T": T, "r": r,
             "expiry": expiry, "ratio": ratio, "meta": meta}
 
+CHALDEAN = {c: v for v, cs in {1: "AIJQY", 2: "BKR", 3: "CGLS", 4: "DMT", 5: "EHNX", 6: "UVW", 7: "OZ", 8: "FP"}.items()
+            for c in cs}
+
+def name_date_number(name, strike, cp, when):
+    """Chaldean number of the option's name (stock + strike + CE/PE) plus the date's digits, reduced to 1-9."""
+    text = f"{name}{int(strike)}{cp}".upper()
+    n = sum(CHALDEAN.get(c, int(c) if c.isdigit() else 0) for c in text) + sum(map(int, when.strftime("%d%m%Y")))
+    while n > 9:
+        n = sum(map(int, str(n)))
+    return n
+
 def emit_signal(ctx):
     """Caps -> live confirmation -> open the trade -> record -> Telegram BUY alert."""
     best, name, S, F, T, r = ctx["best"], ctx["name"], ctx["S"], ctx["F"], ctx["T"], ctx["r"]
@@ -897,7 +928,7 @@ def emit_signal(ctx):
         pending.pop(q["key"], None)
     today = now_ist().date().isoformat()
     if alert_state["date"] != today:
-        alert_state.update(date=today, n=0, last=0.0, names=[])
+        alert_state.update(date=today, n=0, last=0.0, names=[], wanted_names=[])
     if MAX_ALERTS_PER_DAY and alert_state["n"] >= MAX_ALERTS_PER_DAY:
         log.info("skip %s %s: daily alert cap reached", name, K)
         return False
@@ -955,10 +986,14 @@ def emit_signal(ctx):
                 astro_state = "personal"
         except Exception as e:
             log.warning("personal chart failed: %s", e)
-    if astro_state not in ("blocked", "personal"):
+    if not wanted(best["types"]):
+        astro_state = "other-type"
+    if astro_state not in ("blocked", "personal", "other-type"):
         astro_state = risk_gate() or "allowed"
     silent = astro_state != "allowed"
     alert_state.setdefault("names", []).append(name)
+    if wanted(best["types"]):
+        alert_state.setdefault("wanted_names", []).append(name)
     open_signals[q["key"]] = {"name": name, "label": label, "K": K, "cp": cp, "entry": entry,
                               "fair0": fair, "target": target, "t0": time.time(),
                               "types": best["types"], "entry_iv": entry_iv, "opp": opp, "silent": silent,
@@ -982,6 +1017,10 @@ def emit_signal(ctx):
         log.info("not sent %s: %s", label, astro_state)
         return False
     msg = f"BUY {label} at {entry:.2f}\nTarget {target:.2f} , SL next alert"
+    if ALERT_TYPES:
+        num = name_date_number(name, K, cp, now_ist())
+        msg = (f"{'+'.join(sorted(ALERT_TYPES & set(best['types'].split('+'))))} SIGNAL (paper trade test)\n{msg}\n"
+               f"Gap {gap * 100:.1f}% , stock now {S:g}\nNumber: {num}" + (" ✓" if num == 4 else ""))
     if ASTRO_TAG and ev:
         msg += "\n" + ev["line"]                    # words only: Favourable / Neutral / Avoid + reasons
     if pb:
@@ -1161,6 +1200,11 @@ def run_session():
             ops(f"Personal chart filter: {ASTRO_PERSONAL} (birth Moon {CHART.describe()})")
         ops(f"Gap scanner started: {len(universe)} underlyings ({mode} mode), window {SESSION_START}-{SESSION_END} IST"
             + (" [DRY RUN]" if DRY_RUN else ""))
+    mode_txt = ",".join(sorted(ALERT_TYPES)) or "all"
+    if alert_state.get("types_told", "all") != mode_txt:          # say it once when the setting changes
+        ops(f"Alerts now: {mode_txt} signals only. Everything else is recorded silently." if ALERT_TYPES
+            else "Alerts now: all signal types.")
+    alert_state["types_told"] = mode_txt
     by_runtime = False
     warned_frozen = False
     last_rl_msg = 0.0

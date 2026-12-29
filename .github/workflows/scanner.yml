@@ -81,8 +81,9 @@ jobs:
           STRONG_GAP: "0.10"         # two signal types agree, or one type with a gap >= 10%
           MIN_PREMIUM: "5"           # skip options under Rs 5
           ONE_PER_STOCK_DAY: "1"     # at most one signal per stock per day
+          ALERT_TYPES: "STALE"       # send only these signal types ("" = all); others are recorded silently
           # --- your own birth chart (BIRTH_DATE / BIRTH_TIME secrets) ---
-          ASTRO_PERSONAL: "select"   # off | tag | select = send only when your Tara Bala AND Chandra Bala are favourable
+          ASTRO_PERSONAL: "tag"      # off | tag | select = send only when your Tara Bala AND Chandra Bala are favourable
           BIRTH_DATE: ${{ secrets.BIRTH_DATE }}
           BIRTH_TIME: ${{ secrets.BIRTH_TIME }}
           BIRTH_TZ: "Asia/Kolkata"
