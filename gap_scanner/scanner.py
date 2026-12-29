@@ -153,7 +153,8 @@ log = logging.getLogger("gap")
 
 # ---------------- recording ----------------
 SIGNAL_FIELDS = ["ts", "event", "symbol", "label", "strike", "cp", "types", "entry", "fair", "target",
-                 "sl", "pair", "seen_s", "astro_state", "astro_verdict", "astro_direction", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s", "personal", "seal"]
+                 "sl", "pair", "seen_s", "astro_state", "astro_verdict", "astro_direction", "astro_score", "astro_tags", "quote_age_s", "spot_age_s", "fetch_ms", "chain_ask", "gap_pct", "spot", "fwd", "iv_rv", "reason", "exit_px", "pnl_pct", "held_s", "personal", "seal",
+                 "bid", "spread_pct", "bid_qty", "ask_qty", "vol", "oi"]
 stats = {"BUY": 0, "EXIT": 0}
 
 def record(event, **kw):
@@ -900,17 +901,6 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     return {"name": name, "ukey": ukey, "best": best, "S": S, "F": F, "T": T, "r": r,
             "expiry": expiry, "ratio": ratio, "meta": meta}
 
-CHALDEAN = {c: v for v, cs in {1: "AIJQY", 2: "BKR", 3: "CGLS", 4: "DMT", 5: "EHNX", 6: "UVW", 7: "OZ", 8: "FP"}.items()
-            for c in cs}
-
-def name_date_number(name, strike, cp, when):
-    """Chaldean number of the option's name (stock + strike + CE/PE) plus the date's digits, reduced to 1-9."""
-    text = f"{name}{int(strike)}{cp}".upper()
-    n = sum(CHALDEAN.get(c, int(c) if c.isdigit() else 0) for c in text) + sum(map(int, when.strftime("%d%m%Y")))
-    while n > 9:
-        n = sum(map(int, str(n)))
-    return n
-
 def emit_signal(ctx):
     """Caps -> live confirmation -> open the trade -> record -> Telegram BUY alert."""
     best, name, S, F, T, r = ctx["best"], ctx["name"], ctx["S"], ctx["F"], ctx["T"], ctx["r"]
@@ -936,6 +926,7 @@ def emit_signal(ctx):
         return False
 
     entry, chain_ask, spot_age = q["ask"], q["ask"], ctx["meta"].get("spot_age", "")
+    bid, bid_qty, ask_qty = q["bid"], q.get("bid_qty", 0), q.get("ask_qty", 0)
     gap = best["gap"]
     if CONFIRM:       # re-quote the option and the underlying together right before alerting
         try:
@@ -948,7 +939,16 @@ def emit_signal(ctx):
             F_live = F * S_live / S
             fair = fair + black76(F_live, K, T, r, iv_ref, cp) - black76(F, K, T, r, iv_ref, cp)
             gap = (fair - live_ask) / live_ask
-            entry = live_ask
+            live_bid = _px(oq, "buy")
+            live_q = {"bid_qty": _qty(oq, "buy"), "ask_qty": _qty(oq, "sell")}
+            if live_bid <= 0 or live_bid > live_ask:
+                raise ValueError("no live bid")
+            live_spread = (live_ask - live_bid) / ((live_ask + live_bid) / 2)
+            if (MAX_SPREAD_PCT and live_spread > MAX_SPREAD_PCT) or gap < MIN_GAP_SPREAD_MULT * live_spread:
+                raise ValueError("spread too wide on re-quote")
+            if not size_ok(name, live_q):
+                raise ValueError("too few lots on re-quote")
+            entry, bid, bid_qty, ask_qty = live_ask, live_bid, live_q["bid_qty"], live_q["ask_qty"]
             spot_age = age_s((uq or {}).get("timestamp"))
         except Exception as e:
             log.info("skip %s %s %s: not confirmed (%s)", name, K, cp, e)
@@ -959,6 +959,9 @@ def emit_signal(ctx):
             cooldown_until[q["key"]] = time.time() + 60
             return False
 
+    lot = LOT_SIZE.get(name) or 0
+    bid_lots, ask_lots = (int(x // lot) if lot else "?" for x in (bid_qty, ask_qty))
+    spread_pct = (entry - bid) / ((entry + bid) / 2) * 100
     target = tick_down(fair)
     sl = tick_down(entry - SL_FRACTION * (fair - entry))      # internal; announced only when hit
     entry_iv = iv76(entry, F, K, T, r, cp) or 0
@@ -1008,7 +1011,8 @@ def emit_signal(ctx):
            fair=round(fair, 2), target=target, sl=sl, gap_pct=round(gap * 100, 2),
            spot=S, fwd=round(F, 2), iv_rv=round(ratio, 2) if ratio else "",
            quote_age_s=age_s(q.get("ts")), spot_age_s=spot_age,
-           fetch_ms=ctx["meta"].get("fetch_ms", ""), chain_ask=chain_ask, personal=personal_tag)
+           fetch_ms=ctx["meta"].get("fetch_ms", ""), chain_ask=chain_ask, personal=personal_tag,
+           bid=bid, spread_pct=round(spread_pct, 2), bid_qty=bid_qty, ask_qty=ask_qty, vol=q.get("vol", ""), oi=q.get("oi", ""))
     if opp:
         record("SHADOW_OPEN", symbol=name, label=opp["label"], pair=label, strike=K, cp=opp["cp"],
                types=best["types"], entry=opp["entry"], fair=opp["fair"], target=opp["fair"],
@@ -1018,9 +1022,10 @@ def emit_signal(ctx):
         return False
     msg = f"BUY {label} at {entry:.2f}\nTarget {target:.2f} , SL next alert"
     if ALERT_TYPES:
-        num = name_date_number(name, K, cp, now_ist())
         msg = (f"{'+'.join(sorted(ALERT_TYPES & set(best['types'].split('+'))))} SIGNAL (paper trade test)\n{msg}\n"
-               f"Gap {gap * 100:.1f}% , stock now {S:g}\nNumber: {num}" + (" ✓" if num == 4 else ""))
+               f"Gap {gap * 100:.1f}% , stock now {S:g}\n"
+               f"Bid {bid:.2f} x {bid_lots} lots , ask {entry:.2f} x {ask_lots} lots , spread {spread_pct:.1f}%\n"
+               f"Volume today {q.get('vol', 0):,.0f} , open interest {q.get('oi', 0):,.0f}")
     if ASTRO_TAG and ev:
         msg += "\n" + ev["line"]                    # words only: Favourable / Neutral / Avoid + reasons
     if pb:

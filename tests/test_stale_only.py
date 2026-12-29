@@ -29,7 +29,7 @@ def test_smile_is_recorded_but_not_sent(h, tmp_path):
 def test_stale_is_sent(h, tmp_path):
     h.scan(make_chain()); h.scan(make_chain(S=24060, frozen_spot=24000))
     assert len(h.msgs) == 1 and h.last.startswith("STALE SIGNAL (paper trade test)\nBUY NIFTY")
-    assert "SL next alert" in h.last and "Number:" in h.last
+    assert "SL next alert" in h.last and "Bid " in h.last and "spread" in h.last and "Volume today" in h.last
     assert "STALE" in buys(tmp_path)[0]["types"]
 
 def test_open_smile_trade_does_not_hold_back_stale(h, tmp_path):
@@ -63,6 +63,38 @@ def test_chart_is_only_a_label(h, monkeypatch):
     h.scan(make_chain()); h.scan(make_chain(S=24060, frozen_spot=24000))
     assert len(h.msgs) == 1 and "not favourable" in h.last
 
-def test_number():
-    d = dt.datetime(2026, 12, 15)
-    assert g.name_date_number("BAJAJFINSV", 1860.0, "PE", d) == 4
+def _live(monkeypatch, bid, ask, qty=5000, spot=24060):
+    monkeypatch.setattr(g, "CONFIRM", True)
+    monkeypatch.setattr(g, "MAX_SPREAD_PCT", 0.03); monkeypatch.setattr(g, "MIN_LOTS", 3)
+    def fq(keys):
+        return {keys[0]: {"depth": {"buy": [{"price": bid(), "quantity": qty}], "sell": [{"price": ask(), "quantity": qty}]}},
+                keys[1]: {"last_price": spot}}
+    monkeypatch.setattr(g, "fetch_quotes", fq)
+
+def _entry(h, tmp_path):
+    h.scan(make_chain()); h.scan(make_chain(S=24060, frozen_spot=24000))
+    return h.msgs
+
+def test_live_recheck_uses_live_ask(h, monkeypatch, tmp_path):
+    seen = {}
+    real = g.find_signal
+    def spy(*a):
+        b = real(*a)
+        if b: seen["q"] = b["q"]
+        return b
+    monkeypatch.setattr(g, "find_signal", spy)
+    _live(monkeypatch, lambda: seen["q"]["ask"] * 0.985, lambda: seen["q"]["ask"] * 0.995)
+    assert len(_entry(h, tmp_path)) == 1
+    assert abs(float(buys(tmp_path)[0]["entry"]) - seen["q"]["ask"] * 0.995) < 0.01
+
+@pytest.mark.parametrize("bid,ask,qty", [(0.90, 1.0, 5000), (0.99, 1.0, 75), (1.19, 1.20, 5000)])
+def test_live_recheck_drops_wide_thin_or_gone(h, monkeypatch, tmp_path, bid, ask, qty):
+    seen = {}
+    real = g.find_signal
+    def spy(*a):
+        b = real(*a)
+        if b: seen["q"] = b["q"]
+        return b
+    monkeypatch.setattr(g, "find_signal", spy)
+    _live(monkeypatch, lambda: seen["q"]["ask"] * bid, lambda: seen["q"]["ask"] * ask, qty)
+    assert _entry(h, tmp_path) == [] and seen

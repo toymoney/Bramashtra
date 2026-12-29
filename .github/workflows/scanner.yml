@@ -65,8 +65,7 @@ jobs:
           MARKET_DAYS: "0,1,2,3,4"
           DATA_MODE: "quotes"        # batched market quotes (chain = old one-call-per-name mode)
           CYCLE_SEC: "10"            # one pass over all liquid names every ~10 s
-          ASTRO_MODE: "tag"          # off | tag (words in alert only) | gate (drop Avoid) | select (only Favourable)
-          ASTRO_REQUIRE_ALIGN: "1"   # a call needs a bullish reading, a put a bearish one
+          ASTRO_MODE: "off"          # no astrology in alerts or decisions
           ENTRY_HOLD_SEC: "20"       # the gap must persist this long (and in >= 2 cycles) before the BUY alert
           ENTRY_MIN_OBS: "2"
           MIN_HOLD_SEC: "60"         # no exit alert for 60 s after the BUY (time to enter), except an emergency stop
@@ -79,14 +78,11 @@ jobs:
           LTP_BAND: "0.04"           # last trade within 4% of the quote (no orphan orders)
           MIN_GAP_SPREAD_MULT: "3"   # gap must be >= 3x the spread
           STRONG_GAP: "0.10"         # two signal types agree, or one type with a gap >= 10%
+          CONFIRM: "1"               # re-read live bid / ask / size right before alerting; drop it if the gap or size is gone
           MIN_PREMIUM: "5"           # skip options under Rs 5
           ONE_PER_STOCK_DAY: "1"     # at most one signal per stock per day
           ALERT_TYPES: "STALE"       # send only these signal types ("" = all); others are recorded silently
-          # --- your own birth chart (BIRTH_DATE / BIRTH_TIME secrets) ---
-          ASTRO_PERSONAL: "tag"      # off | tag | select = send only when your Tara Bala AND Chandra Bala are favourable
-          BIRTH_DATE: ${{ secrets.BIRTH_DATE }}
-          BIRTH_TIME: ${{ secrets.BIRTH_TIME }}
-          BIRTH_TZ: "Asia/Kolkata"
+          ASTRO_PERSONAL: "off"
           # --- risk rules on sent alerts ---
           RISK_RULES: "1"            # one trade at a time, stop after a target, pause 0-2 days after 2 stop-losses
           # --- seals + quiet public logs ---
