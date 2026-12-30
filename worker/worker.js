@@ -42,6 +42,7 @@ export default {
       if (url.pathname === "/me") return cors(env, await me(req, env));
       if (url.pathname === "/config") return cors(env, await config(url, env));
       if (url.pathname === "/course") return cors(env, await courseIndex(req, env));
+      if (url.pathname === "/kit") return cors(env, await kit(req, env));
       if (url.pathname === "/course/m") return cors(env, await courseModule(req, url, env));
       if (url.pathname === "/pay") return cors(env, await payInfo(req, env));
       if (url.pathname === "/pay/proof" && req.method === "POST") return cors(env, await payProof(req, env));
@@ -250,6 +251,17 @@ async function courseIndex(req, env) {
   return json({ ok: true, paid, signedIn: !!user, price: +(env.COURSE_PRICE || 499), payments: !!env.UPI_ID,
     status: user && user.pay ? user.pay.status : "none",
     modules: list.map((m) => ({ n: m.n, title: m.title, blurb: m.blurb, free: !!m.free, open: !!m.free || paid })) });
+}
+/* The setup files for a buyer's own GitHub account. */
+async function kit(req, env) {
+  const phone = await auth(req, env);
+  const user = phone && JSON.parse(await env.DB.get("user:" + phone));
+  if (!user) return json({ ok: false, error: "sign in" }, 401);
+  if (!user.paid) return json({ ok: false, error: "locked" }, 403);
+  const r = await fetch(`https://raw.githubusercontent.com/${env.SITE_REPO || "toymoney/Bramashtra"}/main/kit/bramashtra-setup.zip`);
+  if (!r.ok) return json({ ok: false, error: "The files are not available right now." }, 503);
+  return new Response(r.body, { headers: { "content-type": "application/zip", "cache-control": "no-store",
+    "content-disposition": 'attachment; filename="bramashtra-setup.zip"' } });
 }
 async function courseModule(req, url, env) {
   const n = parseInt(url.searchParams.get("n"), 10);
