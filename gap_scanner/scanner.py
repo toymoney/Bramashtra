@@ -747,6 +747,29 @@ def opposite_leg(rows, i, cp, K, F, T, r, sigB, sigN, F_spot, prev, types):
     return {"key": oq["key"], "label": "", "cp": ocp, "entry": float(entry), "fair": round(float(fair), 2),
             "armed": armed, "sl": round(entry + SL_FRACTION * (entry - fair), 2) if armed else None}
 
+def blocked_by(name, q):
+    """The first basic check an option fails, or None."""
+    if q["oi"] < MIN_OI:
+        return "open interest"
+    if MIN_PREMIUM and q["ask"] < MIN_PREMIUM:
+        return "low price"
+    if MAX_SPREAD_PCT and (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT:
+        return "wide spread"
+    if not size_ok(name, q):
+        return "few lots"
+    if not ltp_ok(q):
+        return "last trade far away"
+    if not fresh_ok(q):
+        return "old quote"
+    return None
+
+_tallied = set()
+def tally(what, key):
+    """Counts each option once per shift, never by name: these totals go to the public log."""
+    if (what, key) not in _tallied:
+        _tallied.add((what, key))
+        count(what)
+
 stale_ref = {}      # option key -> IV and basis from just before the stock moved, while a STALE gap is being held
 
 def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes):
@@ -777,12 +800,15 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
         Fmed = float(np.median(others)) if len(others) >= 2 else None
         for cp, side in (("CE", rows[i].get("call_options")), ("PE", rows[i].get("put_options"))):
             q = quote(side)
-            if (not q or q["key"] in open_signals or cooldown_until.get(q["key"], 0) > time.time()
-                    or q["oi"] < MIN_OI or (MAX_SPREAD_PCT and (q["ask"] - q["bid"]) / q["mid"] > MAX_SPREAD_PCT)
-                    or not size_ok(name, q) or not ltp_ok(q) or not fresh_ok(q)
-                    or (MIN_PREMIUM and q["ask"] < MIN_PREMIUM)):
+            if not q or q["key"] in open_signals or cooldown_until.get(q["key"], 0) > time.time():
                 continue
             ask = q["ask"]
+            tally("options checked", q["key"])
+            why = blocked_by(name, q)
+            if why:
+                if sigB and ask > 0 and (black76(F, K, T, r, sigB, cp) - ask) / ask >= THRESHOLD:
+                    tally("gap stopped by " + why, q["key"])
+                continue
             hits = {}   # type -> (gap, fair)
 
             # PARITY confirmer
@@ -821,6 +847,7 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
 
             if not ({"SMILE", "STALE"} & set(hits)):
                 continue
+            tally("gap passed the basic checks", q["key"])
             want = wanted(hits)
             chosen = bool(ALERT_TYPES) and want
             if stock_done(name, want):
@@ -835,6 +862,7 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
             # "few but best": two independent signal types agree, or one type with a big gap;
             # and the gap must clearly beat the cost of crossing the spread
             if not (agree or chosen or gap >= STRONG_GAP) or gap < MIN_GAP_SPREAD_MULT * spread:
+                tally("gap too small for its spread or signal type", q["key"])
                 continue
             score = gap / max(spread, 0.005) * (1.5 if agree else 1.0)
             if chosen:
@@ -925,7 +953,11 @@ def count(what):
 
 def funnel_line():
     f = alert_state.get("funnel", {}) if alert_state.get("fdate") == now_ist().date().isoformat() else {}
-    return f"\nGaps first seen: {f.get('first seen', 0)} , lasted long enough: {f.get('held 20 s', 0)}"
+    stopped = sorted(((v, k[len("gap stopped by "):]) for k, v in f.items() if k.startswith("gap stopped by ")), reverse=True)
+    return (f"\nOptions checked: {f.get('options checked', 0)}"
+            f"\n7% gaps stopped by: " + (", ".join(f"{k} {v}" for v, k in stopped) or "none") +
+            f"\nPassed the basic checks: {f.get('gap passed the basic checks', 0)}"
+            f"\nGaps first seen: {f.get('first seen', 0)} , lasted long enough: {f.get('held 20 s', 0)}")
 
 def note_drop(why):
     """Count signals dropped by the live re-check. The log is public, so it never names the option."""
@@ -1305,6 +1337,7 @@ def run_session():
                 min_cycle = (limiter.total - calls0) * 1800.0 / LIMIT_PER_30MIN
                 time.sleep(max(0.5, max(CYCLE_SEC, min_cycle) - (time.time() - t0)))
     finally:
+        log.warning("day totals so far:%s", funnel_line().replace("\n", " | "))
         save_state()
         carry = by_runtime and not session_over()
         if session_over():

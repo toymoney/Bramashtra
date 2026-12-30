@@ -118,3 +118,12 @@ def test_stale_dropped_when_quote_catches_up(h, monkeypatch, tmp_path):
     h.scan(make_chain(S=24060, frozen_spot=24000)); time.sleep(0.25)
     h.scan(make_chain(S=24060))
     assert h.msgs == [] and not g.stale_ref
+
+def test_day_totals_say_why_gaps_were_stopped(h, monkeypatch):
+    monkeypatch.setattr(g, "MAX_SPREAD_PCT", 0.0001)
+    g._tallied.clear(); g.alert_state.pop("funnel", None); g.alert_state.pop("fdate", None)
+    h.scan(make_chain()); h.scan(make_chain())
+    f = g.alert_state["funnel"]
+    assert f["options checked"] >= 10 and h.msgs == []
+    assert "Options checked: %d" % f["options checked"] in g.funnel_line()
+    assert g.blocked_by("NIFTY", {"oi": 1e9, "ask": 10, "bid": 8, "mid": 9}) == "wide spread"
