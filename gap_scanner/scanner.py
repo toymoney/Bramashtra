@@ -56,6 +56,7 @@ SMILE_MAX_SPREAD = 0.15
 
 # stale-quote (spot-move) signal
 MIN_SPOT_MOVE = 0.001        # 0.10% move since last scan
+STALE_REF_SEC = 60           # a held STALE gap must be confirmed within this time
 STALE_MAX_AGE = 25           # previous snapshot must be this fresh (sec); batch cycle is ~10 s
 # parity confirmer
 PARITY_TOL = 0.0003          # of forward
@@ -746,6 +747,8 @@ def opposite_leg(rows, i, cp, K, F, T, r, sigB, sigN, F_spot, prev, types):
     return {"key": oq["key"], "label": "", "cp": ocp, "entry": float(entry), "fair": round(float(fair), 2),
             "armed": armed, "sl": round(entry + SL_FRACTION * (entry - fair), 2) if armed else None}
 
+stale_ref = {}      # option key -> IV and basis from just before the stock moved, while a STALE gap is being held
+
 def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quotes):
     D = math.exp(-r * T)
     lo, hi = max(0, atm_idx - NEAR), min(len(rows), atm_idx + NEAR + 1)
@@ -800,10 +803,21 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
                         hits["SMILE"] = ((f - ask) / ask, f)
 
             # STALE: re-price at new spot with the option's own old IV
-            if F_spot and prev["iv"].get(q["key"]):
-                fS = black76(F_spot, K, T, r, prev["iv"][q["key"]], cp)
+            # The entry hold needs the gap to last several scans, but each scan replaces the snapshot, so the
+            # pre-move IV is remembered: the gap counts only while the quote still has not caught up.
+            ref = stale_ref.get(q["key"])
+            if ref and time.time() - ref["t0"] > STALE_REF_SEC:
+                stale_ref.pop(q["key"], None)
+                ref = None
+            if ref is None and F_spot and prev["iv"].get(q["key"]):
+                ref = {"iv": prev["iv"][q["key"]], "basis": prev["basis"], "t0": time.time()}
+            if ref:
+                fS = black76(S * ref["basis"], K, T, r, ref["iv"], cp)
                 if (fS - ask) / ask >= THRESHOLD:
                     hits["STALE"] = ((fS - ask) / ask, fS)
+                    stale_ref[q["key"]] = ref
+                else:
+                    stale_ref.pop(q["key"], None)
 
             if not ({"SMILE", "STALE"} & set(hits)):
                 continue
@@ -901,6 +915,18 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     return {"name": name, "ukey": ukey, "best": best, "S": S, "F": F, "T": T, "r": r,
             "expiry": expiry, "ratio": ratio, "meta": meta}
 
+def count(what):
+    """Day totals for the summary, so a silent day can be explained."""
+    today = now_ist().date().isoformat()
+    if alert_state.get("fdate") != today:
+        alert_state.update(fdate=today, funnel={})
+    f = alert_state.setdefault("funnel", {})
+    f[what] = f.get(what, 0) + 1
+
+def funnel_line():
+    f = alert_state.get("funnel", {}) if alert_state.get("fdate") == now_ist().date().isoformat() else {}
+    return f"\nGaps first seen: {f.get('first seen', 0)} , lasted long enough: {f.get('held 20 s', 0)}"
+
 def note_drop(why):
     """Count signals dropped by the live re-check. The log is public, so it never names the option."""
     drops = alert_state.setdefault("drops", {})
@@ -923,12 +949,14 @@ def emit_signal(ctx):
         now, p = time.time(), pending.get(q["key"])
         if p is None or now - p["last"] > PENDING_RESET_SEC:
             pending[q["key"]] = {"name": name, "first": now, "last": now, "n": 1}
+            count("first seen")
             return False
         p["last"], p["n"] = now, p["n"] + 1
         seen = now - p["first"]
         if seen < ENTRY_HOLD_SEC or p["n"] < ENTRY_MIN_OBS:
             return False
         pending.pop(q["key"], None)
+        count("held 20 s")
     today = now_ist().date().isoformat()
     if alert_state["date"] != today:
         alert_state.update(date=today, n=0, last=0.0, names=[], wanted_names=[], drops={})
@@ -1281,7 +1309,7 @@ def run_session():
         carry = by_runtime and not session_over()
         if session_over():
             still = ", ".join(s["label"] for s in open_signals.values())
-            ops(daily_summary() + drops_line() + (f"\nStill open at close: {still}" if still else ""))
+            ops(daily_summary() + funnel_line() + drops_line() + (f"\nStill open at close: {still}" if still else ""))
         elif not carry:
             ops("Scanner stopped unexpectedly.")
         gh_out = os.environ.get("GITHUB_OUTPUT")

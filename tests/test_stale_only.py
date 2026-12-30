@@ -1,3 +1,4 @@
+import time
 """ALERT_TYPES=STALE: only STALE signals are sent, and nothing else can hold one back."""
 import csv, datetime as dt, glob, os
 import pytest
@@ -99,3 +100,21 @@ def test_live_recheck_drops_wide_thin_or_gone(h, monkeypatch, tmp_path, bid, ask
     _live(monkeypatch, lambda: seen["q"]["ask"] * bid, lambda: seen["q"]["ask"] * ask, qty)
     assert _entry(h, tmp_path) == [] and seen
     assert sum(g.alert_state["drops"].values()) >= 1 and "Dropped by the last-second price check" in g.drops_line()
+
+def test_stale_survives_the_entry_hold(h, monkeypatch, tmp_path):
+    """One stock move, quote stays behind: later scans at the new price must still count as STALE."""
+    monkeypatch.setattr(g, "ENTRY_HOLD_SEC", 0.2); monkeypatch.setattr(g, "ENTRY_MIN_OBS", 2)
+    g.stale_ref.clear(); g.pending.clear()
+    h.scan(make_chain())
+    h.scan(make_chain(S=24060, frozen_spot=24000)); assert h.msgs == []
+    time.sleep(0.25)
+    h.scan(make_chain(S=24060, frozen_spot=24000))
+    assert len(h.msgs) == 1 and "STALE" in h.last
+
+def test_stale_dropped_when_quote_catches_up(h, monkeypatch, tmp_path):
+    monkeypatch.setattr(g, "ENTRY_HOLD_SEC", 0.2); monkeypatch.setattr(g, "ENTRY_MIN_OBS", 2)
+    g.stale_ref.clear(); g.pending.clear()
+    h.scan(make_chain())
+    h.scan(make_chain(S=24060, frozen_spot=24000)); time.sleep(0.25)
+    h.scan(make_chain(S=24060))
+    assert h.msgs == [] and not g.stale_ref

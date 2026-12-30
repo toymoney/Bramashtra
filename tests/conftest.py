@@ -45,7 +45,7 @@ class Harness:
         g.liq_score.clear()
         mp.setattr(g, "CONFIRM", False)               # confirmation has its own tests
         mp.setattr(g, "ENTRY_HOLD_SEC", 0); mp.setattr(g, "ENTRY_MIN_OBS", 1)   # holds have their own tests
-        mp.setattr(g, "MIN_HOLD_SEC", 0); g.pending.clear()
+        mp.setattr(g, "MIN_HOLD_SEC", 0); g.pending.clear(); g.stale_ref.clear()
         mp.setattr(g, "ASTRO_MODE", "off")            # astro has its own tests (real clock would make others flaky)
         g.alert_state.update({"date": "", "n": 0, "last": 0.0})
         mp.setattr(g, "MIN_ALERT_GAP_SEC", 0)
