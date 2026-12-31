@@ -763,6 +763,60 @@ def blocked_by(name, q):
         return "old quote"
     return None
 
+# ---- silent study of smaller gaps: buy at the ask, look at the bid 1 and 5 minutes later. Nothing is sent or traded. ----
+STUDY_MIN = float(os.environ.get("STUDY_MIN_GAP", "0.03"))      # 0 = off
+STUDY_FILE = os.path.join(os.path.dirname(STATE_FILE) or ".", "study.json")
+study = {}            # "STALE 3-4%" -> [count, sum, wins, count, sum, wins] after 1 minute, then after 5 minutes
+_watch, _watched = {}, set()
+
+def study_add(name, q, kind, gap):
+    if not STUDY_MIN or gap < STUDY_MIN or (kind, q["key"]) in _watched:
+        return
+    bucket = "7%+" if gap >= 0.07 else "5-7%" if gap >= 0.05 else "4-5%" if gap >= 0.04 else "3-4%"
+    _watched.add((kind, q["key"]))                              # each option once per shift and type
+    _watch[(kind, q["key"])] = {"name": name, "row": f"{kind} {bucket}", "ask": q["ask"], "t": time.time(), "one": False}
+
+def study_check(name, quotes):
+    now = time.time()
+    for k, w in list(_watch.items()):
+        if w["name"] != name:
+            continue
+        age, q = now - w["t"], quotes.get(k[1])
+        if age > 600:
+            _watch.pop(k)
+            continue
+        if not q:
+            continue
+        res = (q["bid"] - w["ask"]) / w["ask"] * 100
+        r = study.setdefault(w["row"], [0, 0.0, 0, 0, 0.0, 0])
+        if not w["one"] and age >= 60:
+            w["one"] = True
+            if age <= 120:                                      # rarely scanned stocks can miss the 1-minute look
+                r[0] += 1; r[1] += res; r[2] += res > 0
+        if age >= 300:
+            r[3] += 1; r[4] += res; r[5] += res > 0
+            _watch.pop(k)
+
+def study_line():
+    rows = [f"{k}: {r[3]} cases, 1 min {r[1] / r[0]:+.1f}%, 5 min {r[4] / r[3]:+.1f}%, {100 * r[5] / r[3]:.0f}% up" if r[0] else
+            f"{k}: {r[3]} cases, 5 min {r[4] / r[3]:+.1f}%, {100 * r[5] / r[3]:.0f}% up"
+            for k, r in sorted(study.items()) if r[3]]
+    return ("\nSmaller gaps study, all days (buy at ask, sell at bid, before charges):\n" + "\n".join(rows)) if rows else ""
+
+def study_save():
+    try:
+        os.makedirs(os.path.dirname(STUDY_FILE) or ".", exist_ok=True)
+        with open(STUDY_FILE, "w") as f:
+            json.dump(study, f)
+    except OSError as e:
+        log.warning("study: %s", e)
+
+def study_load():
+    try:
+        study.update(json.load(open(STUDY_FILE)))
+    except (OSError, ValueError):
+        pass
+
 _tallied = set()
 def tally(what, key):
     """Counts each option once per shift, never by name: these totals go to the public log."""
@@ -823,6 +877,8 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
             # SMILE: Black-76 AND Bachelier agree, vol regime sane, parity does not contradict
             if sigB and sigN and regime_ok:
                 fB, fN = black76(F, K, T, r, sigB, cp), bachelier(F, K, T, r, sigN, cp)
+                if parity_fair is None or parity_fair >= ask:
+                    study_add(name, q, "SMILE", (min(fB, fN) - ask) / ask)
                 if min(fB, fN) > 0 and (fB - ask) / ask >= THRESHOLD and (fN - ask) / ask >= THRESHOLD:
                     if parity_fair is None or parity_fair >= ask:
                         f = min(fB, fN)
@@ -839,6 +895,7 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
                 ref = {"iv": prev["iv"][q["key"]], "basis": prev["basis"], "t0": time.time()}
             if ref:
                 fS = black76(S * ref["basis"], K, T, r, ref["iv"], cp)
+                study_add(name, q, "STALE", (fS - ask) / ask)
                 if (fS - ask) / ask >= THRESHOLD:
                     hits["STALE"] = ((fS - ask) / ask, fS)
                     stale_ref[q["key"]] = ref
@@ -914,6 +971,7 @@ def process_chain(name, ukey, expiry, rows, meta=None):
     regime_ok = (not RV_FILTER) or ratio is None or RV_MIN_RATIO <= ratio <= RV_MAX_RATIO
 
     manage_open(name, rows, F, T, r, tab, quotes)
+    study_check(name, quotes)
 
     prev = snaps.get(name)
     if prev and prev.get("expiry") != expiry:
@@ -1195,6 +1253,10 @@ def save_state():
         log.warning("save_state: %s", e)
 
 def load_state():
+    study_load()                                                # kept across days, unlike the rest
+    return _load_today()
+
+def _load_today():
     """Restore open signals etc. from the previous shift (same day, saved < 30 min ago)."""
     try:
         d = json.load(open(STATE_FILE))
@@ -1337,12 +1399,13 @@ def run_session():
                 min_cycle = (limiter.total - calls0) * 1800.0 / LIMIT_PER_30MIN
                 time.sleep(max(0.5, max(CYCLE_SEC, min_cycle) - (time.time() - t0)))
     finally:
-        log.warning("day totals so far:%s", funnel_line().replace("\n", " | "))
+        log.warning("day totals so far:%s", (funnel_line() + study_line()).replace("\n", " | "))
+        study_save()
         save_state()
         carry = by_runtime and not session_over()
         if session_over():
             still = ", ".join(s["label"] for s in open_signals.values())
-            ops(daily_summary() + funnel_line() + drops_line() + (f"\nStill open at close: {still}" if still else ""))
+            ops(daily_summary() + funnel_line() + drops_line() + study_line() + (f"\nStill open at close: {still}" if still else ""))
         elif not carry:
             ops("Scanner stopped unexpectedly.")
         gh_out = os.environ.get("GITHUB_OUTPUT")

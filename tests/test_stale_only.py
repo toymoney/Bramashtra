@@ -127,3 +127,22 @@ def test_day_totals_say_why_gaps_were_stopped(h, monkeypatch):
     assert f["options checked"] >= 10 and h.msgs == []
     assert "Options checked: %d" % f["options checked"] in g.funnel_line()
     assert g.blocked_by("NIFTY", {"oi": 1e9, "ask": 10, "bid": 8, "mid": 9}) == "wide spread"
+
+def test_small_gap_study(h, monkeypatch, tmp_path):
+    monkeypatch.setattr(g, "STUDY_FILE", str(tmp_path / "study.json"))
+    for x in (g.study, g._watch, g._watched): x.clear()
+    q = {"key": "K1", "ask": 100.0, "bid": 99.0}
+    g.study_add("AAA", q, "STALE", 0.02); assert not g._watch                    # too small
+    g.study_add("AAA", q, "STALE", 0.045); g.study_add("AAA", q, "STALE", 0.06)  # once per option
+    w = g._watch[("STALE", "K1")]; assert w["row"] == "STALE 4-5%"
+    w["t"] -= 70; g.study_check("AAA", {"K1": {"bid": 102.0}})
+    w["t"] -= 240; g.study_check("BBB", {"K1": {"bid": 1.0}}); g.study_check("AAA", {"K1": {"bid": 97.0}})
+    assert g.study["STALE 4-5%"] == [1, 2.0, 1, 1, -3.0, 0] and not g._watch
+    assert "STALE 4-5%: 1 cases, 1 min +2.0%, 5 min -3.0%, 0% up" in g.study_line()
+    g.study_save(); g.study.clear(); g.study_load(); assert g.study["STALE 4-5%"][3] == 1
+
+def test_study_never_sends(h, monkeypatch):
+    for x in (g.study, g._watch, g._watched): x.clear()
+    monkeypatch.setattr(g, "THRESHOLD", 0.9)
+    h.scan(make_chain()); h.scan(make_chain(S=24060, frozen_spot=24000))
+    assert g._watch and h.msgs == []
