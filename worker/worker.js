@@ -158,6 +158,8 @@ async function telegramUpdate(req, env) {
     return new Response("ok");
   }
 
+  if (!m.contact) { await support(m, env); return new Response("ok"); }
+
   if (m.contact) {
     if (m.contact.user_id !== m.from.id) {
       await tg(env, "sendMessage", { chat_id: chat, text: "Please share your own number with the button." });
@@ -189,6 +191,27 @@ async function telegramUpdate(req, env) {
       reply_markup: { remove_keyboard: true } });
   }
   return new Response("ok");
+}
+
+/* Buyers write to the bot, the owner gets it, and the owner's reply to that message goes back to the buyer. */
+async function support(m, env) {
+  const chat = String(m.chat.id), admin = String(env.ADMIN_CHAT_ID || "");
+  if (!admin) return;
+  if (chat === admin) {
+    const to = /\[chat (\d+)\]\s*$/.exec((m.reply_to_message && m.reply_to_message.text) || "");
+    if (!to) return;
+    const sent = await tg(env, "copyMessage", { chat_id: to[1], from_chat_id: chat, message_id: m.message_id });
+    await tg(env, "sendMessage", { chat_id: admin, text: sent.ok ? "Sent to the buyer." : "Could not send it. The buyer may have blocked the bot." });
+    return;
+  }
+  const key = "help:" + chat, n = +(await env.DB.get(key) || 0);
+  if (n >= 10) return;                                   // at most 10 messages a day from one person
+  await env.DB.put(key, String(n + 1), { expirationTtl: 86400 });
+  const who = [m.from.first_name, m.from.last_name].filter(Boolean).join(" ") + (m.from.username ? " @" + m.from.username : "");
+  if (!m.text) await tg(env, "copyMessage", { chat_id: admin, from_chat_id: chat, message_id: m.message_id });
+  await tg(env, "sendMessage", { chat_id: admin,
+    text: `Message from ${who}\n\n${(m.text || "(sent a file or photo, see above)").slice(0, 3000)}\n\nReply to this message to answer.\n[chat ${chat}]` });
+  if (n === 0) await tg(env, "sendMessage", { chat_id: chat, text: "Your message has reached us. The answer will come here.\nNever send passwords or keys." });
 }
 
 async function setup(url, env) {
@@ -333,11 +356,11 @@ async function payDecision(cb, env) {
   if (verdict === "ok") {
     user.paid = true; user.paidAt = now; user.pay.status = "approved";
     await env.DB.put("paidix:" + now + ":" + phone, "1");
-    await tg(env, "sendMessage", { chat_id: user.tg, text: "Payment confirmed. Your Bramashtra course is unlocked: open the website to read all modules." });
+    await tg(env, "sendMessage", { chat_id: user.tg, text: "Payment confirmed. Your Bramashtra course is unlocked. Open the website to read all seven parts.\n\nIf it doesn't open for you, write to us here and we will send you a separate link." });
   } else {
     user.pay.status = "rejected";
     await env.DB.delete("utr:" + user.pay.utr);
-    await tg(env, "sendMessage", { chat_id: user.tg, text: "We couldn't confirm your payment. Please check the UTR number and screenshot, and send them again on the website." });
+    await tg(env, "sendMessage", { chat_id: user.tg, text: "We couldn't confirm your payment. Please check the UTR number and screenshot, and send them again on the website. If you paid and we don't approve it, we return your money. Write to us here if you need help." });
   }
   await env.DB.put("user:" + phone, JSON.stringify(user));
   await env.DB.delete("pending:" + phone);
