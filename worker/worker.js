@@ -53,8 +53,8 @@ export default {
     }
   },
   async scheduled(event, env) {
-    if (event.cron === "40 3 * * 1-5") await startScanner(env, false);
-    else if (event.cron === "55 3 * * 1-5") await startScanner(env, true);
+    if (event.cron === "30 3 * * 1-5") await startScanner(env, false);          // 09:00, waits for 09:15
+    else if (/^(40|55) 3 /.test(event.cron)) await startScanner(env, true);      // 09:10 and 09:25: only if it is not running
     else await dailyReport(env);
   },
 };
@@ -395,7 +395,7 @@ async function startScanner(env, check) {
   }
   const d = await gh(env, "POST", `${wf}/dispatches`, { ref: "main", inputs: { dry_run: "false" } });
   if (!d.ok) await notifyAdmin(env, `Couldn't start the scanner (GitHub said ${d.status}). Check the GH_TOKEN secret.`);
-  else if (check) await notifyAdmin(env, "The scanner wasn't running at 09:25, so I started it now.");
+  else if (check) await notifyAdmin(env, "The scanner wasn't running yet, so I started it now.");
 }
 
 /* ---------- helpers ---------- */

@@ -142,7 +142,11 @@ def test_small_gap_study(h, monkeypatch, tmp_path):
     g.study_save(); g.study.clear(); g.study_load(); assert g.study["STALE 4-5%"][3] == 1
 
 def test_study_never_sends(h, monkeypatch):
-    for x in (g.study, g._watch, g._watched): x.clear()
+    for x in (g.study, g._watch, g._watched, g._tallied): x.clear()
+    for k in ("top", "topdate", "funnel", "fdate"): g.alert_state.pop(k, None)
     monkeypatch.setattr(g, "THRESHOLD", 0.9)
     h.scan(make_chain()); h.scan(make_chain(S=24060, frozen_spot=24000))
     assert g._watch and h.msgs == []
+    line = g.funnel_line()
+    assert g.alert_state["top"]["STALE"] > 0.07 and "STALE" in line and "good enough to trade: 0" not in line
+    assert g.alert_state["funnel"]["stock jumps"] == 1

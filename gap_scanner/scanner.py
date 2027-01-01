@@ -770,6 +770,10 @@ study = {}            # "STALE 3-4%" -> [count, sum, wins, count, sum, wins] aft
 _watch, _watched = {}, set()
 
 def study_add(name, q, kind, gap):
+    top = alert_state.setdefault("top", {}) if alert_state.get("topdate") == now_ist().date().isoformat() else {}
+    if gap > top.get(kind, 0):
+        top[kind] = round(gap, 4)
+        alert_state.update(topdate=now_ist().date().isoformat(), top=top)
     if not STUDY_MIN or gap < STUDY_MIN or (kind, q["key"]) in _watched:
         return
     bucket = "7%+" if gap >= 0.07 else "5-7%" if gap >= 0.05 else "4-5%" if gap >= 0.04 else "3-4%"
@@ -834,6 +838,7 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
     F_spot = None
     if prev and time.time() - prev["t"] <= STALE_MAX_AGE and abs(S / prev["S"] - 1) >= MIN_SPOT_MOVE:
         F_spot = S * prev["basis"]
+        count("stock jumps")
 
     # parity implied forwards per strike (mid, bid, ask)
     par = {}
@@ -863,6 +868,7 @@ def find_signal(name, rows, S, F, T, r, atm_idx, tab, tabn, regime_ok, prev, quo
                 if sigB and ask > 0 and (black76(F, K, T, r, sigB, cp) - ask) / ask >= THRESHOLD:
                     tally("gap stopped by " + why, q["key"])
                 continue
+            tally("good options", q["key"])
             hits = {}   # type -> (gap, fair)
 
             # PARITY confirmer
@@ -1012,7 +1018,11 @@ def count(what):
 def funnel_line():
     f = alert_state.get("funnel", {}) if alert_state.get("fdate") == now_ist().date().isoformat() else {}
     stopped = sorted(((v, k[len("gap stopped by "):]) for k, v in f.items() if k.startswith("gap stopped by ")), reverse=True)
-    return (f"\nOptions checked: {f.get('options checked', 0)}"
+    top = alert_state.get("top", {}) if alert_state.get("topdate") == now_ist().date().isoformat() else {}
+    return (f"\nOptions checked: {f.get('options checked', 0)} , good enough to trade: {f.get('good options', 0)}"
+            f"\nStock jumps seen: {f.get('stock jumps', 0)}"
+            f"\nBiggest gap on a good option: " +
+            (", ".join(f"{k} {100 * v:.1f}%" for k, v in sorted(top.items())) or "none") + " (7% needed)"
             f"\n7% gaps stopped by: " + (", ".join(f"{k} {v}" for v, k in stopped) or "none") +
             f"\nPassed the basic checks: {f.get('gap passed the basic checks', 0)}"
             f"\nGaps first seen: {f.get('first seen', 0)} , lasted long enough: {f.get('held 20 s', 0)}")
