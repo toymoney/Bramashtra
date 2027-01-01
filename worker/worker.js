@@ -22,8 +22,8 @@
    [{n, title, blurb, free}]. Paid lessons are served only to accounts the admin approved on Telegram.
    Binding: KV namespace -> variable name DB
    Cron triggers (UTC):
-     40 3 * * 1-5   09:10 IST  start the scanner workflow (GitHub's own scheduler can run hours late)
-     55 3 * * 1-5   09:25 IST  check it is running; if not, start it again and tell the admin on Telegram
+     40 3 * * MON-FRI 09:10 IST  start the scanner workflow (GitHub's own scheduler can run hours late)
+     55 3 * * MON-FRI 09:25 IST  check it is running; if not, start it again and tell the admin on Telegram
      30 10 * * *    16:00 IST  daily sign-up report
 */
 
@@ -53,7 +53,7 @@ export default {
     }
   },
   async scheduled(event, env) {
-    if (event.cron === "30 3 * * 1-5") await startScanner(env, false);          // 09:00, waits for 09:15
+    if (/^30 3 /.test(event.cron)) await startScanner(env, false);          // 09:00, waits for 09:15 (Cloudflare weekdays: MON-FRI; 1 = Sunday there)
     else if (/^(40|55) 3 /.test(event.cron)) await startScanner(env, true);      // 09:10 and 09:25: only if it is not running
     else await dailyReport(env);
   },
